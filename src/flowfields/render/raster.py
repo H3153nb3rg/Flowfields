@@ -20,14 +20,22 @@ def pixel_size(scene: Scene, dpi: float) -> tuple[int, int]:
 
 
 def render_array(scene: Scene, dpi: float, bits: int = 8) -> np.ndarray:
-    """Return an (H, W, 3) uint8 or uint16 array."""
+    """Return an (H, W, 3) uint8 or uint16 array of the whole sheet."""
     w, h = pixel_size(scene, dpi)
+    return render_region(scene, dpi, 0.0, 0.0, w, h, bits)
+
+
+def render_region(scene: Scene, dpi: float, x_mm: float, y_mm: float, w: int, h: int,
+                  bits: int = 8) -> np.ndarray:
+    """Render a w x h pixel window whose top-left corner sits at (x_mm, y_mm).
+    Used for the full sheet and for 100% detail views of the print."""
     k = dpi / MM_PER_INCH
+    ox, oy = x_mm * k, y_mm * k
     out = np.empty((h, w, 3), dtype=np.uint16 if bits == 16 else np.uint8)
 
     # Bounding boxes in pixels, to skip lines outside a strip.
-    boxes = np.array([[l[:, 1].min(), l[:, 1].max()] for l in scene.lines]) * k if scene.lines else np.zeros((0, 2))
-    paths = [_path(l * k) for l in scene.lines]
+    boxes = np.array([[l[:, 1].min(), l[:, 1].max()] for l in scene.lines]) * k - oy if scene.lines else np.zeros((0, 2))
+    paths = [_path(l * k - (ox, oy)) for l in scene.lines]
     stroke_px = max(scene.width_mm_stroke * k, 0.5)
     pad = stroke_px
 
