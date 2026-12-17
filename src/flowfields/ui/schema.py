@@ -1,0 +1,156 @@
+"""Which control edits which parameter. The UI is built from this list, so a
+new parameter needs one line here and nothing else."""
+
+from __future__ import annotations
+
+import copy
+from dataclasses import dataclass, fields, is_dataclass
+from typing import Any
+
+from ..color import HARMONIES
+from ..params import Params
+
+SEEDING_MODES = ["streamline", "poisson", "random", "grid"]
+DRIVERS = ["angle", "position", "length", "random", "index"]
+
+# Paper sizes in mm, portrait. The canvas can still be set by hand.
+PAPER = {
+    "A1": (594.0, 841.0),
+    "A2": (420.0, 594.0),
+    "A3": (297.0, 420.0),
+    "A4": (210.0, 297.0),
+    "50x70 cm": (500.0, 700.0),
+    "30x40 cm": (300.0, 400.0),
+}
+
+
+@dataclass(frozen=True)
+class Control:
+    path: str  # dotted path into Params, e.g. "field.noise_scale_mm"
+    label: str
+    kind: str  # float | int | bool | choice | color | seed
+    lo: float = 0.0
+    hi: float = 1.0
+    fmt: str = "%.2f"
+    choices: tuple[str, ...] = ()
+    index: int | None = None  # element of a tuple parameter (lightness, chroma)
+    tip: str = ""
+
+    @property
+    def key(self) -> str:
+        return self.path if self.index is None else f"{self.path}[{self.index}]"
+
+
+def F(path, label, lo, hi, fmt="%.2f", tip="", index=None):
+    return Control(path, label, "float", lo, hi, fmt, index=index, tip=tip)
+
+
+def I(path, label, lo, hi, tip=""):
+    return Control(path, label, "int", lo, hi, "%d", tip=tip)
+
+
+SECTIONS: list[tuple[str, list[Control]]] = [
+    ("Canvas", [
+        F("canvas.width_mm", "width mm", 50, 1000, "%.0f"),
+        F("canvas.height_mm", "height mm", 50, 1000, "%.0f"),
+        F("canvas.margin_mm", "margin mm", 0, 80, "%.1f"),
+        Control("canvas.background", "background", "color"),
+    ]),
+    ("Field", [
+        Control("field.seed", "seed", "seed"),
+        F("field.noise_scale_mm", "noise scale mm", 10, 1000, "%.0f",
+          tip="Size of one swirl. Bigger = calmer flow."),
+        I("field.octaves", "octaves", 1, 8, tip="Layers of finer detail."),
+        F("field.lacunarity", "lacunarity", 1.2, 4.0),
+        F("field.gain", "gain", 0.1, 0.9),
+        F("field.angle_range", "angle range", 0.05, 4.0, tip="Turns of rotation mapped from the noise."),
+        F("field.rotation_deg", "rotation deg", -180, 180, "%.0f"),
+        F("field.warp_strength_mm", "warp strength mm", 0, 200, "%.0f"),
+        F("field.warp_scale_mm", "warp scale mm", 20, 1000, "%.0f"),
+        Control("field.curl", "curl (no sinks)", "bool"),
+        F("field.z", "z (time)", 0, 10, "%.3f", tip="Third noise axis. Animation drifts along it."),
+        F("field.resolution_mm", "field grid mm", 0.25, 5, tip="Sampling grid of the field."),
+    ]),
+    ("Seeding & tracing", [
+        Control("seeding.mode", "seeding", "choice", choices=tuple(SEEDING_MODES)),
+        I("seeding.count", "count (random, grid)", 100, 40000),
+        F("seeding.poisson_radius_mm", "poisson radius mm", 1, 40, "%.1f"),
+        Control("seeding.seed", "seeding seed", "seed"),
+        F("tracing.separation_mm", "line spacing mm", 0.5, 20, "%.2f",
+          tip="Density. Small values take longer."),
+        F("tracing.test_ratio", "stop ratio", 0.1, 1.0, tip="Lines stop at spacing x ratio."),
+        F("tracing.step_mm", "step mm", 0.1, 3.0),
+        F("tracing.max_length_mm", "max length mm", 10, 3000, "%.0f"),
+        F("tracing.min_length_mm", "min length mm", 0, 200, "%.0f"),
+        Control("tracing.bidirectional", "trace both ways", "bool"),
+    ]),
+    ("Stroke & colour", [
+        F("stroke.width_mm", "line width mm", 0.05, 3.0, "%.2f"),
+        F("stroke.opacity", "opacity", 0.05, 1.0),
+        F("stroke.opacity_jitter", "opacity jitter", 0.0, 0.5),
+        F("color.base_hue", "base hue", 0, 360, "%.0f"),
+        Control("color.harmony", "harmony", "choice", choices=tuple(HARMONIES)),
+        I("color.count", "colours", 1, 12),
+        F("color.lightness", "lightness from", 0.05, 0.98, index=0),
+        F("color.lightness", "lightness to", 0.05, 0.98, index=1),
+        F("color.chroma", "chroma from", 0.0, 0.37, "%.3f", index=0),
+        F("color.chroma", "chroma to", 0.0, 0.37, "%.3f", index=1),
+        F("color.hue_spread", "hue spread", 0, 60, "%.0f"),
+        Control("color.driver", "colour by", "choice", choices=tuple(DRIVERS)),
+        F("color.driver_scale_mm", "position scale mm", 20, 2000, "%.0f"),
+        Control("color.seed", "colour seed", "seed"),
+    ]),
+    ("Hand-drawn", [
+        F("hand.wobble_mm", "wobble mm", 0, 5),
+        F("hand.wobble_wavelength_mm", "wobble wavelength mm", 2, 200, "%.0f"),
+        F("hand.tremor_mm", "tremor mm", 0, 0.5, "%.3f"),
+        F("hand.tremor_wavelength_mm", "tremor wavelength mm", 0.5, 20, "%.1f"),
+        I("hand.passes", "passes", 1, 5),
+        F("hand.pass_spread_mm", "pass spread mm", 0, 2, "%.2f"),
+        F("hand.end_jitter_mm", "end jitter mm", 0, 10, "%.1f"),
+        F("hand.gap_rate_per_m", "pen lifts per m", 0, 50, "%.1f"),
+        F("hand.gap_length_mm", "pen lift length mm", 0.2, 10, "%.1f"),
+        Control("hand.seed", "hand seed", "seed"),
+    ]),
+]
+
+CONTROLS: list[Control] = [c for _, cs in SECTIONS for c in cs]
+
+
+def leaf_paths(obj: Any = None, prefix: str = "") -> list[str]:
+    """Every dotted parameter path in Params, for checking the schema is complete."""
+    obj = Params() if obj is None else obj
+    out = []
+    for f in fields(obj):
+        v = getattr(obj, f.name)
+        p = f"{prefix}{f.name}"
+        out += leaf_paths(v, p + ".") if is_dataclass(v) else [p]
+    return out
+
+
+def get_value(p: Params, c: Control) -> Any:
+    obj = p
+    for part in c.path.split("."):
+        obj = getattr(obj, part)
+    return obj if c.index is None else obj[c.index]
+
+
+def set_value(p: Params, c: Control, value: Any) -> Params:
+    """Return a copy of p with one value changed, coerced to the right type."""
+    p = copy.deepcopy(p)
+    *head, last = c.path.split(".")
+    obj = p
+    for part in head:
+        obj = getattr(obj, part)
+    if c.kind in ("int", "seed"):
+        value = int(round(value))
+    elif c.kind == "float":
+        value = float(value)
+    elif c.kind == "bool":
+        value = bool(value)
+    if c.index is not None:
+        t = list(getattr(obj, last))
+        t[c.index] = value
+        value = tuple(t)
+    setattr(obj, last, value)
+    return p
