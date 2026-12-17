@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 
 from ..modifiers import Band, band_ring, end_dir
+from ..modifiers.shapes import hatch_lines
 from ..scene import Scene
 
 
@@ -59,7 +60,14 @@ def sort_for_plotter(lines: list[np.ndarray]) -> list[np.ndarray]:
 
 def band_pen_lines(b: Band, spacing_mm: float) -> list[np.ndarray]:
     """A band for the pen: its outline and, if filled, lines along the band
-    between the two edges, about ``spacing_mm`` apart at the widest point."""
+    between the two edges, about ``spacing_mm`` apart at the widest point.
+    A filled shape: its outline and hatch lines ``pen_mm`` apart inside it,
+    across the shape's direction."""
+    if not isinstance(b, Band):
+        out = [band_ring(b)]
+        if b.fill:
+            out += hatch_lines(b.ring, b.pen_mm, b.angle + np.pi / 2)
+        return out
     out = [band_ring(b)]
     if not b.fill:
         return out

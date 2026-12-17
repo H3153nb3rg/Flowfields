@@ -59,18 +59,68 @@ def apply(lines: list[np.ndarray], h: HandDrawn, with_arc: bool = False,
 
 def displace_bands(bands: list, h: HandDrawn) -> list:
     """Wobble and tremor on both edges of each band, independently, so edges
-    look drawn by hand. Passes and pen lifts do not apply to filled shapes."""
-    if not bands or (h.wobble_mm == 0 and h.tremor_mm == 0):
+    look drawn by hand. Passes and pen lifts do not apply to filled shapes.
+    Shapes get the same on their outline; outlined shapes and hatch lines
+    also get extra passes and ends that overshoot, like a sketched line."""
+    if not bands or is_clean(h):
         return bands
     from dataclasses import replace
 
     perm = noise.permutation(h.seed + 7)
     out = []
     for b in bands:
+        if not hasattr(b, "left"):
+            out += _sketch_shape(b, h, perm)
+            continue
         if len(b.left) < 2:
+            continue
+        if h.wobble_mm == 0 and h.tremor_mm == 0:
+            out.append(b)
             continue
         out.append(replace(b, left=_displace(b.left, h, perm, 2 * b.key + 1, 0, None),
                            right=_displace(b.right, h, perm, 2 * b.key + 2, 0, None)))
+    return out
+
+
+def _sketch_shape(b, h: HandDrawn, perm) -> list:
+    from dataclasses import replace
+
+    if len(b.ring) < 2:
+        return []
+    rng = np.random.default_rng([h.seed, int(b.key)])
+    passes = 1 if b.fill else max(1, h.passes)
+    out = []
+    for p in range(passes):
+        pts = np.vstack([b.ring, b.ring[:1]]) if b.closed else b.ring
+        s = _arc(pts)
+        closed = b.closed
+        if not b.fill and h.end_jitter_mm > 0:
+            if closed:  # run on past the start, as a hand closing a loop overshoots
+                extra = rng.uniform(0, 2 * h.end_jitter_mm)
+                more = s[-1] + s[: np.searchsorted(s, extra, side="right")][1:]
+                pts = np.vstack([pts, pts[1:len(more) + 1]])
+                s = np.concatenate([s, more])
+                closed = False
+            else:
+                pts, s = _jitter_ends(pts, s, h.end_jitter_mm, rng)
+                if len(pts) < 2:
+                    continue
+        off = np.zeros(len(pts))
+        lane = int(b.key) % 1_000_003 * 0.731 + p * 31.7
+        if h.wobble_mm > 0:
+            off += h.wobble_mm * noise.fbm_points(s / h.wobble_wavelength_mm, np.full(len(s), lane), 0.0,
+                                                  2, 2.0, 0.5, perm, noise.GRAD3)
+        if h.tremor_mm > 0:
+            off += h.tremor_mm * noise.fbm_points(s / h.tremor_wavelength_mm, np.full(len(s), lane + 101.3), 3.3,
+                                                  1, 2.0, 0.5, perm, noise.GRAD3)
+        if closed:  # meet again at the seam
+            off -= (off[-1] - off[0]) * s / max(s[-1], 1e-9)
+        if p > 0 and h.pass_spread_mm > 0:
+            off += rng.normal(0, h.pass_spread_mm)
+        pts = pts + _normals(pts) * off[:, None]
+        if closed:
+            pts = pts[:-1]
+        out.append(replace(b, ring=pts, closed=closed))
     return out
 
 

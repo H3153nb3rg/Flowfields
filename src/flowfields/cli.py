@@ -61,7 +61,9 @@ def main(argv: list[str] | None = None) -> None:
         return
     t0 = time.perf_counter()
     scene = build_scene(params)
-    shapes = f", {len(scene.bands)} ribbon pieces" if scene.bands else ""
+    n_shapes = sum(1 for b in scene.bands if not hasattr(b, "left"))
+    n_bands = len(scene.bands) - n_shapes
+    shapes = (f", {n_bands} ribbon pieces" if n_bands else "") + (f", {n_shapes} shape parts" if n_shapes else "")
     print(f"{len(scene.lines)} lines{shapes} | " + ", ".join(f"{k} {v:.2f}s" for k, v in scene.timings.items()))
 
     try:

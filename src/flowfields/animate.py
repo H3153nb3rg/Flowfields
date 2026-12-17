@@ -19,9 +19,10 @@ Colours and opacities are fixed per line. Hand-drawn character draws its
 random numbers per line, so wobble and pen lifts move with the line rather
 than flicker.
 
-Phase 2 modifiers (ribbons) are laid out once on the traced lines and rebuilt
-on the moving lines in every frame, so a ribbon grows with its line and then
-rides it on the water."""
+Phase 2 modifiers (ribbons, shapes) are laid out once on the traced lines and
+rebuilt on the moving lines in every frame, so a ribbon grows with its line
+and then rides it on the water, and a shape grows in when its line reaches
+it and then turns and travels with the line."""
 
 from __future__ import annotations
 
@@ -42,7 +43,7 @@ from numba import njit
 
 from . import color, handdrawn, modifiers
 from .field import build_field, sample
-from .modifiers import band_ring, reveal_band
+from .modifiers import band_ring, is_closed, reveal_band
 from .params import Params
 from .scene import line_palette, line_styles, style_geometry
 from .tracing import run_tracer
@@ -382,7 +383,7 @@ def draw(pl: Plan, lines, src, colors, opacity, shapes: Shapes | None = None) ->
                 continue
             pt = fill if b.fill else paint
             pt.setColor4f(skia.Color4f(float(r), float(g), float(bl), float(opacity[i])))
-            canvas.drawPath(_path(band_ring(b) * k + (ox, oy), True), pt)
+            canvas.drawPath(_path(band_ring(b) * k + (ox, oy), is_closed(b)), pt)
     stroke(zip(lines[above:], src[above:]))
     arr = np.empty((h, w, 4), dtype=np.uint8)
     surface.readPixels(info, arr)

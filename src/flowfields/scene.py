@@ -27,8 +27,8 @@ class Scene:
     opacity: np.ndarray  # (len(lines),)
     width_mm_stroke: float
     timings: dict[str, float] = field(default_factory=dict)
-    # Phase 2 shapes. Draw order: lines[:above], bands, lines[above:].
-    bands: list[Band] = field(default_factory=list)
+    # Phase 2: ribbon bands and shapes. Draw order: lines[:above], bands, lines[above:].
+    bands: list = field(default_factory=list)
     band_colors: np.ndarray = field(default_factory=lambda: np.zeros((0, 3)))
     band_opacity: np.ndarray = field(default_factory=lambda: np.zeros(0))
     above: int | None = None  # None: all lines below the bands
@@ -43,7 +43,7 @@ def build_scene(p: Params) -> Scene:
 
 def modifier_key(p: Params) -> tuple:
     """Everything the modifier stack depends on besides the traced lines."""
-    return (astuple(p.ribbons), p.stroke.width_mm)
+    return (astuple(p.ribbons), astuple(p.shapes), p.stroke.width_mm)
 
 
 def modify(p: Params, lines: list[np.ndarray], t: dict[str, float] | None = None) -> Geometry:
