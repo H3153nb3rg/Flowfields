@@ -14,16 +14,22 @@ def is_clean(h: HandDrawn) -> bool:
             and h.end_jitter_mm == 0 and h.gap_rate_per_m == 0)
 
 
-def apply(lines: list[np.ndarray], h: HandDrawn, with_arc: bool = False):
+def apply(lines: list[np.ndarray], h: HandDrawn, with_arc: bool = False,
+          keys: np.ndarray | None = None, nominal_len: np.ndarray | None = None):
     """Return new polylines and, for each, the index of its source line.
 
     With ``with_arc``, also return for every new point its arc position (mm)
     along the source line, so an animation can grow the drawn strokes exactly
-    like the traced line they come from."""
+    like the traced line they come from.
+
+    With ``keys`` (one integer per line), every line draws its own random
+    numbers from its key, so adding or removing other lines changes nothing
+    about it. ``nominal_len`` then fixes the length that sets its number of pen
+    lifts, so a line that stretches a little does not gain or lose one."""
     if is_clean(h):
         src = np.arange(len(lines))
         return (lines, src, [_arc(l) for l in lines]) if with_arc else (lines, src)
-    rng = np.random.default_rng(h.seed)
+    shared = np.random.default_rng(h.seed)
     perm = noise.permutation(h.seed + 7)
     out: list[np.ndarray] = []
     arcs: list[np.ndarray] = []
@@ -31,13 +37,19 @@ def apply(lines: list[np.ndarray], h: HandDrawn, with_arc: bool = False):
     for li, line in enumerate(lines):
         if len(line) < 2:
             continue
+        if keys is None:
+            rng, lane_id, nominal = shared, li, None
+        else:
+            lane_id = int(keys[li])
+            rng = np.random.default_rng([h.seed, lane_id])
+            nominal = None if nominal_len is None else float(nominal_len[li])
         s_line = _arc(line)
         for p in range(max(1, h.passes)):
             pl, s = _jitter_ends(line, s_line, h.end_jitter_mm, rng)
             if len(pl) < 2:
                 continue
-            pl = _displace(pl, h, perm, li, p, rng)
-            for a, b in _gaps(pl, h, rng):
+            pl = _displace(pl, h, perm, lane_id, p, rng)
+            for a, b in _gaps(pl, h, rng, nominal):
                 out.append(pl[a:b])
                 arcs.append(s[a:b])
                 src.append(li)
@@ -93,12 +105,12 @@ def _displace(pl, h: HandDrawn, perm, li: int, p: int, rng) -> np.ndarray:
     return pl + _normals(pl) * off[:, None]
 
 
-def _gaps(pl: np.ndarray, h: HandDrawn, rng) -> list[tuple[int, int]]:
+def _gaps(pl: np.ndarray, h: HandDrawn, rng, nominal: float | None = None) -> list[tuple[int, int]]:
     """Split at pen lifts. Returns (start, end) index ranges of the pieces."""
     if h.gap_rate_per_m <= 0:
         return [(0, len(pl))]
     s = _arc(pl)
-    n = rng.poisson(h.gap_rate_per_m * s[-1] / 1000.0)
+    n = rng.poisson(h.gap_rate_per_m * (s[-1] if nominal is None else nominal) / 1000.0)
     if n == 0:
         return [(0, len(pl))]
     mask = np.ones(len(pl), dtype=bool)

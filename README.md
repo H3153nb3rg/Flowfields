@@ -74,7 +74,7 @@ can be rebuilt exactly.
 ## Animation (MP4)
 
 ```bash
-# Full HD, 24 fps, 30 s: the lines grow, then the field drifts (about 4 min on 4 cores)
+# Full HD, 24 fps, 30 s: the lines grow, then the field drifts (about 6 min on 4 cores)
 flowfields animate presets/hand_drawn.json -o out/hand_drawn.mp4
 
 # Check one moment first, as a PNG
@@ -90,8 +90,16 @@ in the preset's `animation` section (and the Animation panel of the editor):
 - First the lines grow from their seeds, in the order they were traced (from
   the centre outwards), each in `line_grow_s`, all done by `grow_s`.
 - After a `hold_s` pause the field drifts along the noise z axis at
-  `drift_z_per_s`, easing in over `drift_ramp_s`. Each line keeps its seed and
-  length and follows the moving field, so lines slowly gather into currents.
+  `drift_z_per_s`, easing in over `drift_ramp_s`. With `drift_mode: water`
+  (default) the lines behave like threads on a water surface: each is an
+  elastic string that bends towards the flow, keeps its length, swings around
+  its seed (`water_hz`) and settles (`water_damping`). Lines push each other
+  apart (`repel`), so spacing stays even and a push on one line travels to its
+  neighbours and fades out. `ripple_mm_s` is how fast a push runs along a line,
+  `fuzz_mm` adds slow wandering, and with `fill_gaps` new lines fade in where
+  gaps open while squeezed lines fade out. `drift_mode: follow` is the simpler
+  first version: every line just follows the field, so lines gather into
+  currents.
 - `frame`: `fill` gives the canvas the video's shape and keeps the sheet's
   short side, so spacing and line width match the paper; `sheet` shows the
   whole sheet with bars.
@@ -114,6 +122,7 @@ in the preset's `animation` section (and the Animation panel of the editor):
 | `render/raster.py` | PNG and 8/16-bit TIFF with skia, rendered in strips to save memory |
 | `render/svg.py` | Mono SVG in mm, path simplification and plotter ordering |
 | `animate.py` | MP4: grow lines from their seeds, re-integrate them in a drifting field, render frames in parallel, encode with ffmpeg |
+| `water.py` | Water-surface drift: lines as coupled, damped elastic strings with even spacing, fuzz and gap filling |
 | `export.py` | Shared export for CLI and UI, writes the parameters next to the file |
 | `ui/` | Dear PyGui editor: `schema.py` maps controls to parameters, `worker.py` keeps only the newest redraw, `preview.py` fits the sheet and renders 100% details |
 

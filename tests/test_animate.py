@@ -65,8 +65,10 @@ def test_hand_drawn_arcs_follow_the_source_line():
     assert np.allclose(arcs[0], [0, 5, 11])
 
 
-def test_drift_is_continuous_and_moves():
-    pl = anim.plan(small())
+def test_follow_drift_is_continuous_and_moves():
+    p = small()
+    p.animation.drift_mode = "follow"
+    pl = anim.plan(p)
     t = pl.drift_from_s + 1.0
     a, _ = anim.frame_lines(pl, t)
     b, _ = anim.frame_lines(pl, t + 1 / 240)
@@ -94,3 +96,60 @@ def test_save_mp4(tmp_path):
     out = anim.save_mp4(small(), tmp_path / "a.mp4", workers=1)
     data = out.read_bytes()
     assert len(data) > 1000 and b"ftyp" in data[:16]
+
+
+def water_frames(p, seconds):
+    from flowfields.water import WaterSim
+
+    pl = anim.plan(p)
+    sim = WaterSim(pl, 1 / p.animation.fps)
+    ts = pl.drift_from_s + np.arange(int(seconds * p.animation.fps)) / p.animation.fps
+    return pl, sim, [sim.frame(t) for t in ts]
+
+
+def test_water_starts_on_the_traced_lines_and_stays_calm():
+    p = small()
+    p.animation.fps, p.animation.drift_z_per_s = 24, 0.05
+    pl, sim, frames = water_frames(p, 2.0)
+    first = frames[0][0]
+    for a, b in zip(first, pl.grown[0]):
+        assert np.abs(a - b).max() < 0.05  # one frame after the start: barely moved
+    assert np.isfinite(sim.X).all() and np.abs(sim.V).max() < 60
+    moved = max(np.abs(a - b).max() for a, b in zip(frames[-1][0], first) if len(a) == len(b))
+    assert moved > 0.5
+
+
+def test_water_keeps_lines_apart_better_than_follow():
+    from flowfields.tracing import Grid  # noqa: F401
+
+    def crowded_share(lines, sep):
+        pts = np.concatenate(lines)
+        ids = np.concatenate([np.full(len(l), i) for i, l in enumerate(lines)])
+        close = 0
+        sample = range(0, len(pts), 7)
+        for i in sample:
+            d = np.hypot(*(pts - pts[i]).T)
+            d[ids == ids[i]] = np.inf
+            close += d.min() < 0.3 * sep
+        return close / len(sample)
+
+    p = small()
+    p.animation.fill_gaps = False
+    p.animation.fuzz_mm = 0.0
+    pl, sim, frames = water_frames(p, 3.0)
+    water = crowded_share(frames[-1][0], p.tracing.separation_mm)
+    p.animation.drift_mode = "follow"
+    plf = anim.plan(p)
+    follow = crowded_share(anim.frame_lines(plf, plf.drift_from_s + 3.0)[0], p.tracing.separation_mm)
+    assert water < follow
+
+
+def test_keyed_hand_drawn_lines_ignore_their_neighbours():
+    p = small(wobble_mm=0.4, passes=2, end_jitter_mm=2, gap_rate_per_m=20)
+    lines = anim.plan(small()).grown[0][:20]
+    keys = np.arange(20) + 100
+    nominal = np.array([len(l) * 0.5 for l in lines])
+    a, sa = hand_apply(lines, p.hand, keys=keys, nominal_len=nominal)
+    b, sb = hand_apply(lines[5:], p.hand, keys=keys[5:], nominal_len=nominal[5:])
+    mine = [x for x, s in zip(a, sa) if s >= 5]
+    assert len(mine) == len(b) and all(np.allclose(x, y) for x, y in zip(mine, b))

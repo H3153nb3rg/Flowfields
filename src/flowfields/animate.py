@@ -5,13 +5,19 @@ outwards for streamline seeding). Each one grows from its seed point in both
 directions at once, the way it was traced, over ``line_grow_s`` seconds.
 
 Drifting: the noise moves along its z axis. Every line keeps its seed and its
-number of steps and is integrated again through the new field each frame, so
-it bends smoothly instead of jumping. At the moment drifting starts, the
-re-integrated lines are the traced lines, so there is no visible cut.
+number of steps; the streamline from there through the moving field is where
+the line wants to be. At the moment drifting starts that is the traced line,
+so there is no visible cut. Two modes:
 
-Colours and opacities are fixed per line from the first frame. Hand-drawn
-character is applied to every frame with the same random draws, so wobble and
-pen lifts move with the line rather than flicker."""
+- ``water`` (default, see water.py): lines are damped elastic strings pulled
+  towards that streamline. They keep their spacing, pass pushes on to their
+  neighbours like ripples, wander a little, and new lines fill gaps.
+- ``follow``: every line simply is that streamline, so lines gather where the
+  flow converges.
+
+Colours and opacities are fixed per line. Hand-drawn character draws its
+random numbers per line, so wobble and pen lifts move with the line rather
+than flicker."""
 
 from __future__ import annotations
 
@@ -20,6 +26,7 @@ import multiprocessing
 import os
 import shutil
 import subprocess
+from collections import deque
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -95,7 +102,9 @@ def plan(p: Params) -> Plan:
     step = vp.tracing.step_mm
     reach = np.maximum(nb, nf) * step + max(vp.hand.end_jitter_mm, 0.0)  # overshooting ends too
 
-    drawn, src, arcs = handdrawn.apply(lines, vp.hand, with_arc=True)
+    # Keyed hand-drawn randomness: each line keeps its look in every frame, also
+    # once the water drift adds and removes lines.
+    drawn, src, arcs = handdrawn.apply(lines, vp.hand, with_arc=True, keys=np.arange(n), nominal_len=(nb + nf) * step)
     # Arc distance from the seed, which sits at point n_back of the traced line.
     from_seed = [np.abs(s - nb[i] * step) for s, i in zip(arcs, src)]
     return Plan(vp, seeds, nb, nf, cols, op, start, reach, (drawn, src, from_seed))
@@ -137,7 +146,8 @@ def frame_lines(pl: Plan, t: float) -> tuple[list[np.ndarray], np.ndarray]:
     fld = build_field(vp.canvas, vp.field)
     pts, offsets = _integrate(pl.seeds, pl.n_back, pl.n_fwd, fld.vx, fld.vy, fld.res_mm, vp.tracing.step_mm)
     lines = [pts[offsets[i]:offsets[i + 1]] for i in range(len(offsets) - 1)]
-    return handdrawn.apply(lines, vp.hand)
+    return handdrawn.apply(lines, vp.hand, keys=np.arange(len(lines)),
+                           nominal_len=(pl.n_back + pl.n_fwd) * vp.tracing.step_mm)
 
 
 def _reveal(line: np.ndarray, d: np.ndarray, r: float) -> np.ndarray | None:
@@ -228,9 +238,46 @@ def frame_transform(pl: Plan) -> tuple[float, float, float]:
     return k, (w - c.width_mm * k) / 2, (h - c.height_mm * k) / 2
 
 
+def jobs(pl: Plan):
+    """What to draw in each frame, in order. Growing and the follow drift are
+    plain times; the water drift is simulated here, frame after frame, and
+    yields its lines (drawing them can then happen in parallel)."""
+    a = pl.params.animation
+    sim = None
+    for i in range(pl.n_frames):
+        t = i / a.fps
+        if a.drift_mode == "water" and t >= pl.drift_from_s:
+            if sim is None:
+                from .water import WaterSim
+                sim = WaterSim(pl, 1.0 / a.fps)
+            yield ("lines", *sim.frame(t))
+        else:
+            yield ("t", t)
+
+
+def draw_job(pl: Plan, job) -> np.ndarray:
+    if job[0] == "t":
+        lines, src = frame_lines(pl, job[1])
+        return draw(pl, lines, src, pl.colors, pl.opacity)
+    _, lines, keys, nominal, colors, opacity = job
+    drawn, src = handdrawn.apply(lines, pl.params.hand, keys=keys, nominal_len=nominal)
+    return draw(pl, drawn, src, colors, opacity)
+
+
 def render_frame(pl: Plan, t: float) -> np.ndarray:
-    """One (H, W, 3) uint8 frame."""
-    lines, src = frame_lines(pl, t)
+    """One (H, W, 3) uint8 frame. In the water drift this simulates every
+    frame up to t first."""
+    a = pl.params.animation
+    if a.drift_mode == "water" and t >= pl.drift_from_s:
+        target = int(round(t * a.fps))
+        for i, job in enumerate(jobs(pl)):
+            if i >= target:
+                return draw_job(pl, job)
+    return draw_job(pl, ("t", t))
+
+
+def draw(pl: Plan, lines, src, colors, opacity) -> np.ndarray:
+    """Draw polylines; ``colors`` and ``opacity`` are looked up by ``src``."""
     a = pl.params.animation
     c = pl.params.canvas
     ss = max(1, a.supersample)
@@ -248,8 +295,10 @@ def render_frame(pl: Plan, t: float) -> np.ndarray:
     paint = skia.Paint(AntiAlias=True, Style=skia.Paint.kStroke_Style, StrokeWidth=max(pl.params.stroke.width_mm * k, 0.5),
                        StrokeCap=skia.Paint.kRound_Cap, StrokeJoin=skia.Paint.kRound_Join)
     for line, i in zip(lines, src):
-        r, g, b = pl.colors[i]
-        paint.setColor4f(skia.Color4f(float(r), float(g), float(b), float(pl.opacity[i])))
+        if opacity[i] <= 0.002:
+            continue
+        r, g, b = colors[i]
+        paint.setColor4f(skia.Color4f(float(r), float(g), float(b), float(opacity[i])))
         canvas.drawPath(_path(line * k + (ox, oy)), paint)
     arr = np.empty((h, w, 4), dtype=np.uint8)
     surface.readPixels(info, arr)
@@ -290,8 +339,8 @@ def _init_worker(p: Params) -> None:
     _PLAN = plan(p)
 
 
-def _worker_frame(i: int) -> bytes:
-    return render_frame(_PLAN, i / _PLAN.params.animation.fps).tobytes()
+def _worker_draw(job) -> bytes:
+    return draw_job(_PLAN, job).tobytes()
 
 
 def save_mp4(p: Params, out: str | Path, workers: int | None = None,
@@ -313,14 +362,13 @@ def save_mp4(p: Params, out: str | Path, workers: int | None = None,
     enc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
     workers = workers or max(1, (os.cpu_count() or 2))
     try:
+        pl = plan(p)
         if workers == 1:
-            pl = plan(p)
-            frames = (render_frame(pl, i / a.fps).tobytes() for i in range(n))
-            _feed(enc, frames, n, progress)
+            _feed(enc, (draw_job(pl, j).tobytes() for j in jobs(pl)), n, progress)
         else:
             ctx = multiprocessing.get_context("spawn")  # safe with numba threads and GUI toolkits
             with ProcessPoolExecutor(workers, mp_context=ctx, initializer=_init_worker, initargs=(p,)) as ex:
-                _feed(enc, ex.map(_worker_frame, range(n), chunksize=4), n, progress)
+                _feed(enc, _bounded(ex, jobs(pl), 3 * workers), n, progress)
         enc.stdin.close()
     except BaseException:
         enc.kill()
@@ -329,6 +377,18 @@ def save_mp4(p: Params, out: str | Path, workers: int | None = None,
     if enc.wait() != 0:
         raise RuntimeError(f"ffmpeg failed: {err.strip()}")
     return out
+
+
+def _bounded(ex, jobs_iter, window: int):
+    """Like ex.map, in order, but with at most ``window`` frames in flight, so
+    simulated frames are not all held in memory at once."""
+    pending = deque()
+    for job in jobs_iter:
+        pending.append(ex.submit(_worker_draw, job))
+        if len(pending) >= window:
+            yield pending.popleft().result()
+    while pending:
+        yield pending.popleft().result()
 
 
 def _feed(enc, frames, n, progress) -> None:
