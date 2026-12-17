@@ -7,8 +7,6 @@ from pathlib import Path
 from .params import Params
 from .scene import Scene
 
-FORMATS = {".png": "PNG colour", ".tif": "TIFF colour", ".tiff": "TIFF colour", ".svg": "SVG mono"}
-
 
 def export(scene: Scene, params: Params, out: str | Path, dpi: float = 360.0, bits: int = 16) -> Path:
     out = Path(out)
