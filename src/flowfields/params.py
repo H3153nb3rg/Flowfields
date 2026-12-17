@@ -1,0 +1,129 @@
+"""Parameter model. Every value is in millimetres, degrees or plain ratios,
+never pixels, so one preset renders identically at any resolution."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import asdict, dataclass, fields, is_dataclass
+from dataclasses import field as dc_field
+from pathlib import Path
+from typing import Any
+
+
+@dataclass
+class Canvas:
+    width_mm: float = 420.0  # A2 portrait
+    height_mm: float = 594.0
+    margin_mm: float = 20.0
+    background: str = "#f3eee4"
+
+
+@dataclass
+class Field:
+    seed: int = 1
+    noise_scale_mm: float = 180.0  # size of one noise "feature"
+    octaves: int = 3
+    lacunarity: float = 2.0
+    gain: float = 0.5
+    angle_range: float = 1.0  # multiples of a full turn mapped from noise [-1, 1]
+    rotation_deg: float = 0.0
+    warp_strength_mm: float = 0.0  # domain warp displacement
+    warp_scale_mm: float = 250.0
+    curl: bool = False  # divergence-free flow from the noise potential
+    z: float = 0.0  # third noise dimension = time
+    resolution_mm: float = 1.0  # sampling grid of the field
+
+
+@dataclass
+class Seeding:
+    mode: str = "streamline"  # streamline | poisson | random | grid
+    count: int = 4000  # used by random and grid
+    poisson_radius_mm: float = 6.0
+    seed: int = 2
+
+
+@dataclass
+class Tracing:
+    step_mm: float = 0.5
+    separation_mm: float = 2.5  # minimum distance between lines (d_sep)
+    test_ratio: float = 0.5  # a line stops at separation * test_ratio
+    max_length_mm: float = 600.0
+    min_length_mm: float = 12.0
+    bidirectional: bool = True
+
+
+@dataclass
+class Stroke:
+    width_mm: float = 0.35
+    opacity: float = 0.92
+    opacity_jitter: float = 0.08
+
+
+@dataclass
+class Color:
+    base_hue: float = 25.0  # OKLCH hue in degrees
+    harmony: str = "split_complementary"
+    count: int = 5
+    lightness: tuple[float, float] = (0.38, 0.72)
+    chroma: tuple[float, float] = (0.06, 0.15)
+    hue_spread: float = 12.0  # small variation around each harmonic hue
+    driver: str = "angle"  # angle | position | length | random | index
+    driver_scale_mm: float = 300.0  # for the position driver
+    seed: int = 3
+
+
+@dataclass
+class HandDrawn:
+    """All zero = clean machine lines."""
+
+    wobble_mm: float = 0.0
+    wobble_wavelength_mm: float = 40.0
+    tremor_mm: float = 0.0
+    tremor_wavelength_mm: float = 2.5
+    passes: int = 1
+    pass_spread_mm: float = 0.0
+    end_jitter_mm: float = 0.0
+    gap_rate_per_m: float = 0.0
+    gap_length_mm: float = 1.5
+    seed: int = 4
+
+
+@dataclass
+class Params:
+    canvas: Canvas = dc_field(default_factory=Canvas)
+    field: Field = dc_field(default_factory=Field)
+    seeding: Seeding = dc_field(default_factory=Seeding)
+    tracing: Tracing = dc_field(default_factory=Tracing)
+    stroke: Stroke = dc_field(default_factory=Stroke)
+    color: Color = dc_field(default_factory=Color)
+    hand: HandDrawn = dc_field(default_factory=HandDrawn)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    def to_json(self, path: str | Path) -> None:
+        Path(path).write_text(json.dumps(self.to_dict(), indent=2) + "\n")
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "Params":
+        return _build(cls, data)
+
+    @classmethod
+    def from_json(cls, path: str | Path) -> "Params":
+        return cls.from_dict(json.loads(Path(path).read_text()))
+
+
+def _build(cls, data: dict[str, Any]):
+    kwargs = {}
+    known = {f.name: f for f in fields(cls)}
+    for key, value in data.items():
+        if key not in known:
+            raise ValueError(f"Unknown parameter '{key}' for {cls.__name__}")
+        default = known[key].default_factory() if callable(known[key].default_factory) else known[key].default
+        if is_dataclass(default):
+            kwargs[key] = _build(type(default), value)
+        elif isinstance(default, tuple):
+            kwargs[key] = tuple(value)
+        else:
+            kwargs[key] = value
+    return cls(**kwargs)

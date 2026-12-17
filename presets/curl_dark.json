@@ -1,0 +1,70 @@
+{
+  "canvas": {
+    "width_mm": 420.0,
+    "height_mm": 594.0,
+    "margin_mm": 20.0,
+    "background": "#1c1b22"
+  },
+  "field": {
+    "seed": 11,
+    "noise_scale_mm": 280,
+    "octaves": 2,
+    "lacunarity": 2.0,
+    "gain": 0.5,
+    "angle_range": 1.0,
+    "rotation_deg": 0.0,
+    "warp_strength_mm": 0.0,
+    "warp_scale_mm": 250.0,
+    "curl": true,
+    "z": 0.0,
+    "resolution_mm": 1.0
+  },
+  "seeding": {
+    "mode": "streamline",
+    "count": 4000,
+    "poisson_radius_mm": 6.0,
+    "seed": 2
+  },
+  "tracing": {
+    "step_mm": 0.5,
+    "separation_mm": 2.0,
+    "test_ratio": 0.5,
+    "max_length_mm": 600.0,
+    "min_length_mm": 12.0,
+    "bidirectional": true
+  },
+  "stroke": {
+    "width_mm": 0.3,
+    "opacity": 0.92,
+    "opacity_jitter": 0.08
+  },
+  "color": {
+    "base_hue": 60,
+    "harmony": "triadic",
+    "count": 5,
+    "lightness": [
+      0.62,
+      0.88
+    ],
+    "chroma": [
+      0.08,
+      0.16
+    ],
+    "hue_spread": 12.0,
+    "driver": "length",
+    "driver_scale_mm": 300.0,
+    "seed": 3
+  },
+  "hand": {
+    "wobble_mm": 0.0,
+    "wobble_wavelength_mm": 40.0,
+    "tremor_mm": 0.0,
+    "tremor_wavelength_mm": 2.5,
+    "passes": 1,
+    "pass_spread_mm": 0.0,
+    "end_jitter_mm": 0.0,
+    "gap_rate_per_m": 0.0,
+    "gap_length_mm": 1.5,
+    "seed": 4
+  }
+}
