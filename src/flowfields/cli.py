@@ -61,7 +61,8 @@ def main(argv: list[str] | None = None) -> None:
         return
     t0 = time.perf_counter()
     scene = build_scene(params)
-    print(f"{len(scene.lines)} lines | " + ", ".join(f"{k} {v:.2f}s" for k, v in scene.timings.items()))
+    shapes = f", {len(scene.bands)} ribbon pieces" if scene.bands else ""
+    print(f"{len(scene.lines)} lines{shapes} | " + ", ".join(f"{k} {v:.2f}s" for k, v in scene.timings.items()))
 
     try:
         export(scene, params, args.output, args.dpi, args.bits)

@@ -342,7 +342,7 @@ class App:
                 with dpg.child_window(width=CONTROLS_W, tag="controls"):
                     self._build_top()
                     for title, controls in SECTIONS:
-                        with dpg.collapsing_header(label=title, default_open=title in ("Field", "Seeding & tracing")):
+                        with dpg.collapsing_header(label=title, default_open=title in ("Field", "Seeding & tracing", "Ribbons (phase 2)")):
                             if title == "Canvas":
                                 with dpg.group(horizontal=True):
                                     dpg.add_combo(["custom", *PAPER], tag="paper", width=120,

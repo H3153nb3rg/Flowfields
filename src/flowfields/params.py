@@ -89,6 +89,31 @@ class HandDrawn:
 
 
 @dataclass
+class Ribbons:
+    """Phase 2, first geometric modifier: lines become bands of varying width.
+    Wider bands claim space first, so they never overlap (after Fidenza)."""
+
+    enabled: bool = False
+    style: str = "solid"  # solid | segmented | outline | stripes
+    width_min_mm: float = 2.0
+    width_max_mm: float = 12.0
+    size_bias: float = 2.0  # >1: more narrow ribbons than wide ones
+    gap_mm: float = 1.5  # free space between ribbons
+    share: float = 1.0  # fraction of lines that may become ribbons
+    order: str = "longest"  # longest | random: which lines claim space first
+    min_length_mm: float = 20.0
+    ends: str = "round"  # round | flat | taper
+    width_noise: float = 0.0  # width varies along the ribbon by this ratio
+    width_wavelength_mm: float = 80.0
+    segment_mm: float = 18.0  # segmented: mean block length
+    segment_gap_mm: float = 0.8
+    stripe_mm: float = 1.0  # stripes: spacing of the parallel lines
+    lines: str = "none"  # what happens to the other lines: none | around | under
+    plot_fill_mm: float = 0.5  # mono SVG: spacing of the pen lines that fill a ribbon
+    seed: int = 5
+
+
+@dataclass
 class Animation:
     """MP4 export: the lines grow, then the field drifts along the noise z axis."""
 
@@ -124,6 +149,7 @@ class Params:
     stroke: Stroke = dc_field(default_factory=Stroke)
     color: Color = dc_field(default_factory=Color)
     hand: HandDrawn = dc_field(default_factory=HandDrawn)
+    ribbons: Ribbons = dc_field(default_factory=Ribbons)
     animation: Animation = dc_field(default_factory=Animation)
 
     def to_dict(self) -> dict[str, Any]:

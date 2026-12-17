@@ -10,8 +10,9 @@ from dataclasses import astuple, dataclass, field
 
 import numpy as np
 
-from . import color, handdrawn
+from . import color, handdrawn, modifiers
 from .field import build_field
+from .modifiers import Band, Geometry
 from .params import Params
 from .tracing import trace_all
 
@@ -26,12 +27,34 @@ class Scene:
     opacity: np.ndarray  # (len(lines),)
     width_mm_stroke: float
     timings: dict[str, float] = field(default_factory=dict)
+    # Phase 2 shapes. Draw order: lines[:above], bands, lines[above:].
+    bands: list[Band] = field(default_factory=list)
+    band_colors: np.ndarray = field(default_factory=lambda: np.zeros((0, 3)))
+    band_opacity: np.ndarray = field(default_factory=lambda: np.zeros(0))
+    above: int | None = None  # None: all lines below the bands
+    plot_fill_mm: float = 0.5  # mono SVG: spacing of the pen lines filling a band
 
 
 def build_scene(p: Params) -> Scene:
     t: dict[str, float] = {}
     lines = trace_lines(p, t)
     return style_scene(p, lines, t)
+
+
+def modifier_key(p: Params) -> tuple:
+    """Everything the modifier stack depends on besides the traced lines."""
+    return (astuple(p.ribbons), p.stroke.width_mm)
+
+
+def modify(p: Params, lines: list[np.ndarray], t: dict[str, float] | None = None) -> Geometry:
+    """Phase 2: run the modifier stack on the traced lines."""
+    t = {} if t is None else t
+    if not modifiers.enabled(p):
+        return modifiers.plain(lines)
+    t0 = time.perf_counter()
+    geom = modifiers.realize(modifiers.layout(p, lines), lines)
+    t["modifiers"] = time.perf_counter() - t0
+    return geom
 
 
 def geometry_key(p: Params) -> tuple:
@@ -50,33 +73,90 @@ def trace_lines(p: Params, t: dict[str, float] | None = None) -> list[np.ndarray
     t0 = time.perf_counter()
     lines = trace_all(fld, p.canvas, p.seeding, p.tracing)
     t["tracing"] = time.perf_counter() - t0
-    # Phase 2: geometric modifiers will slot in here.
     return lines
 
 
-def line_styles(p: Params, lines: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
-    """Colour (N, 3) and opacity (N,) of each traced line."""
+def line_palette(p: Params, lines: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The palette (K, 3), each traced line's palette index (N,) and opacity (N,)."""
     pal = np.array(color.palette(p.color))
     idx = color.assign(lines, p.color, p.canvas.width_mm, p.canvas.height_mm)
     rng = np.random.default_rng(p.color.seed + 2)
     op = np.clip(p.stroke.opacity + rng.normal(0, p.stroke.opacity_jitter, len(lines)), 0.05, 1.0)
+    return pal, idx, op
+
+
+def line_styles(p: Params, lines: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
+    """Colour (N, 3) and opacity (N,) of each traced line."""
+    pal, idx, op = line_palette(p, lines)
     return (pal[idx] if len(lines) else np.zeros((0, 3))), op
 
 
-def style_scene(p: Params, lines: list[np.ndarray], t: dict[str, float] | None = None) -> Scene:
+@dataclass
+class Styled:
+    """Hand-drawn geometry with colours, ready to draw."""
+
+    lines: list[np.ndarray]
+    src: np.ndarray  # source line position of each drawn line
+    arcs: list[np.ndarray] | None  # with_arc: arc position on the source line of each point
+    above: int | None
+    bands: list[Band]
+    band_colors: np.ndarray
+    band_src: np.ndarray
+
+
+def style_geometry(p: Params, geom: Geometry, pal: np.ndarray, pal_idx: np.ndarray,
+                   with_arc: bool = False) -> Styled:
+    """Apply the hand-drawn layer. ``pal_idx`` is the palette index of each
+    source line (by position), which bands shift for segmented colours."""
+    if geom.key is None:
+        res = handdrawn.apply(geom.lines, p.hand, with_arc=with_arc)
+    else:
+        res = handdrawn.apply(geom.lines, p.hand, with_arc=with_arc, keys=geom.key, nominal_len=geom.nominal)
+    drawn, src_piece = res[0], res[1]
+    arcs = None
+    if with_arc:
+        # Arc along each drawn piece -> arc position on its source line.
+        # Arc along each drawn piece (from the piece's start) -> arc on its source line.
+        arcs = [geom.s[j][0] + a for a, j in zip(res[2], src_piece)]
+    src = geom.ref[src_piece] if len(src_piece) else np.zeros(0, dtype=np.int64)
+    above = None
+    if geom.bands:
+        above = int(np.searchsorted(src_piece, geom.above)) if geom.above < len(geom.lines) else len(drawn)
+    bands = handdrawn.displace_bands(geom.bands, p.hand)
+    band_src = np.array([b.ref for b in bands], dtype=np.int64)
+    if bands and len(pal):
+        shift = np.array([b.shift for b in bands], dtype=np.int64)
+        band_colors = pal[(pal_idx[band_src] + shift) % len(pal)]
+    else:
+        band_colors = np.zeros((0, 3))
+    return Styled(drawn, src, arcs, above, bands, band_colors, band_src)
+
+
+def style_scene(p: Params, lines: list[np.ndarray], t: dict[str, float] | None = None,
+                geom: Geometry | None = None) -> Scene:
+    """Colour and hand-draw the traced lines, after the modifier stack (which
+    runs here unless its result ``geom`` is passed in)."""
     t = {} if t is None else t
+    if geom is None:
+        geom = modify(p, lines, t)
     t0 = time.perf_counter()
-    cols, base_op = line_styles(p, lines)
-    drawn, src = handdrawn.apply(lines, p.hand)
+    pal, idx, base_op = line_palette(p, lines)
+    st = style_geometry(p, geom, pal, idx)
+    cols = pal[idx] if len(lines) else np.zeros((0, 3))
     t["style"] = time.perf_counter() - t0
 
     return Scene(
         width_mm=p.canvas.width_mm,
         height_mm=p.canvas.height_mm,
         background=color.hex_to_rgb(p.canvas.background),
-        lines=drawn,
-        colors=cols[src] if len(src) else np.zeros((0, 3)),
-        opacity=base_op[src] if len(src) else np.zeros(0),
+        lines=st.lines,
+        colors=cols[st.src] if len(st.src) else np.zeros((0, 3)),
+        opacity=base_op[st.src] if len(st.src) else np.zeros(0),
         width_mm_stroke=p.stroke.width_mm,
         timings=t,
+        bands=st.bands,
+        band_colors=st.band_colors,
+        band_opacity=base_op[st.band_src] if len(st.band_src) else np.zeros(0),
+        above=st.above,
+        plot_fill_mm=p.ribbons.plot_fill_mm,
     )

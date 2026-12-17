@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ..modifiers import Band, band_ring, end_dir
 from ..scene import Scene
 
 
@@ -56,9 +57,35 @@ def sort_for_plotter(lines: list[np.ndarray]) -> list[np.ndarray]:
     return order
 
 
+def band_pen_lines(b: Band, spacing_mm: float) -> list[np.ndarray]:
+    """A band for the pen: its outline and, if filled, lines along the band
+    between the two edges, about ``spacing_mm`` apart at the widest point."""
+    out = [band_ring(b)]
+    if not b.fill:
+        return out
+    width = np.linalg.norm(b.left - b.right, axis=1).max()
+    n = int(np.ceil(width / max(spacing_mm, 0.05)))
+    ends = []
+    for i, end in ((0, 0), (-1, 1)):
+        r = np.linalg.norm(b.left[i] - b.right[i]) / 2
+        ends.append((b.caps[end] == "round", end_dir(b, end), r))
+    for t in np.arange(1, n) / n:
+        ln = b.left * (1 - t) + b.right * t
+        # Carry each line on into round caps, up to the half circle.
+        o = abs(t - 0.5) * 2
+        (rs, ds, r0), (re, de, r1) = ends
+        head = [ln[:1] + ds * r0 * np.sqrt(1 - o * o)] if rs else []
+        tail = [ln[-1:] + de * r1 * np.sqrt(1 - o * o)] if re else []
+        out.append(np.vstack(head + [ln] + tail))
+    return out
+
+
 def save_svg(scene: Scene, path: str | Path, tolerance_mm: float = 0.02, stroke: str = "#000000",
              sort: bool = True) -> Path:
-    lines = [rdp(l, tolerance_mm) for l in scene.lines]
+    pen = list(scene.lines)
+    for b in scene.bands:
+        pen += band_pen_lines(b, scene.plot_fill_mm)
+    lines = [rdp(l, tolerance_mm) for l in pen]
     if sort:
         lines = sort_for_plotter(lines)
     w, h = scene.width_mm, scene.height_mm

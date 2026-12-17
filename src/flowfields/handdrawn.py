@@ -57,6 +57,23 @@ def apply(lines: list[np.ndarray], h: HandDrawn, with_arc: bool = False,
     return (out, src_arr, arcs) if with_arc else (out, src_arr)
 
 
+def displace_bands(bands: list, h: HandDrawn) -> list:
+    """Wobble and tremor on both edges of each band, independently, so edges
+    look drawn by hand. Passes and pen lifts do not apply to filled shapes."""
+    if not bands or (h.wobble_mm == 0 and h.tremor_mm == 0):
+        return bands
+    from dataclasses import replace
+
+    perm = noise.permutation(h.seed + 7)
+    out = []
+    for b in bands:
+        if len(b.left) < 2:
+            continue
+        out.append(replace(b, left=_displace(b.left, h, perm, 2 * b.key + 1, 0, None),
+                           right=_displace(b.right, h, perm, 2 * b.key + 2, 0, None)))
+    return out
+
+
 def _arc(pl: np.ndarray) -> np.ndarray:
     return np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(pl, axis=0), axis=1))])
 
