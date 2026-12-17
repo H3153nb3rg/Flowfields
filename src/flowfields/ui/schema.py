@@ -12,6 +12,7 @@ from ..params import Params
 
 SEEDING_MODES = ["streamline", "poisson", "random", "grid"]
 DRIVERS = ["angle", "position", "length", "random", "index"]
+VIDEO_FRAMES = ["fill", "sheet"]
 
 # Paper sizes in mm, portrait. The canvas can still be set by hand.
 PAPER = {
@@ -111,6 +112,21 @@ SECTIONS: list[tuple[str, list[Control]]] = [
         F("hand.gap_rate_per_m", "pen lifts per m", 0, 50, "%.1f"),
         F("hand.gap_length_mm", "pen lift length mm", 0.2, 10, "%.1f"),
         Control("hand.seed", "hand seed", "seed"),
+    ]),
+    ("Animation (MP4)", [
+        I("animation.width_px", "width px", 320, 3840),
+        I("animation.height_px", "height px", 240, 2160),
+        I("animation.fps", "fps", 12, 60),
+        F("animation.duration_s", "length s", 2, 120, "%.1f"),
+        Control("animation.frame", "frame", "choice", choices=tuple(VIDEO_FRAMES),
+                tip="fill: the canvas takes the video's shape (same short side). sheet: the whole sheet, with bars."),
+        F("animation.grow_s", "growing until s", 0, 60, "%.1f", tip="All lines have grown by then."),
+        F("animation.line_grow_s", "one line grows in s", 0.1, 10, "%.1f"),
+        F("animation.hold_s", "pause s", 0, 10, "%.1f", tip="Still frame between growing and drifting."),
+        F("animation.drift_z_per_s", "drift speed", 0, 0.2, "%.3f", tip="Noise z units per second."),
+        F("animation.drift_ramp_s", "drift ease-in s", 0, 10, "%.1f"),
+        I("animation.supersample", "supersample", 1, 4, tip="Smoother lines, N x N slower."),
+        I("animation.crf", "quality (crf)", 10, 35, tip="H.264 quality. Lower = better, bigger file."),
     ]),
 ]
 

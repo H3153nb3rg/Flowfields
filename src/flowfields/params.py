@@ -89,6 +89,24 @@ class HandDrawn:
 
 
 @dataclass
+class Animation:
+    """MP4 export: the lines grow, then the field drifts along the noise z axis."""
+
+    width_px: int = 1920
+    height_px: int = 1080
+    fps: int = 24
+    duration_s: float = 30.0
+    frame: str = "fill"  # fill: canvas reshaped to the video frame | sheet: whole sheet, letterboxed
+    grow_s: float = 10.0  # all lines have finished growing by then
+    line_grow_s: float = 2.5  # how long one line takes to grow from its seed
+    hold_s: float = 1.0  # pause between growing and drifting
+    drift_z_per_s: float = 0.025  # noise z units per second once drifting
+    drift_ramp_s: float = 3.0  # drift eases in over this time
+    supersample: int = 1  # render at N x size and scale down (smoother, N^2 slower)
+    crf: int = 18  # H.264 quality, lower = better and bigger
+
+
+@dataclass
 class Params:
     canvas: Canvas = dc_field(default_factory=Canvas)
     field: Field = dc_field(default_factory=Field)
@@ -97,6 +115,7 @@ class Params:
     stroke: Stroke = dc_field(default_factory=Stroke)
     color: Color = dc_field(default_factory=Color)
     hand: HandDrawn = dc_field(default_factory=HandDrawn)
+    animation: Animation = dc_field(default_factory=Animation)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

@@ -1,4 +1,5 @@
-"""Write a scene to PNG, TIFF or SVG, plus the parameters next to it."""
+"""Write a scene to PNG, TIFF or SVG, plus the parameters next to it.
+MP4 animations are written by ``animate.save_mp4``, which builds its own frames."""
 
 from __future__ import annotations
 
@@ -21,6 +22,8 @@ def export(scene: Scene, params: Params, out: str | Path, dpi: float = 360.0, bi
     elif suffix == ".svg":
         from .render.svg import save_svg
         save_svg(scene, out)
+    elif suffix == ".mp4":
+        raise ValueError("Use flowfields animate (or animate.save_mp4) for .mp4")
     else:
         raise ValueError(f"Unsupported output type '{suffix}', use .png, .tif or .svg")
     # Store the exact parameters next to every export so it can be rebuilt.

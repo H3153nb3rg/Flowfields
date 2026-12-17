@@ -1,0 +1,338 @@
+"""MP4 animation: the lines grow from their seeds, then the field drifts.
+
+Growing: lines appear in the order they were traced (from the centre
+outwards for streamline seeding). Each one grows from its seed point in both
+directions at once, the way it was traced, over ``line_grow_s`` seconds.
+
+Drifting: the noise moves along its z axis. Every line keeps its seed and its
+number of steps and is integrated again through the new field each frame, so
+it bends smoothly instead of jumping. At the moment drifting starts, the
+re-integrated lines are the traced lines, so there is no visible cut.
+
+Colours and opacities are fixed per line from the first frame. Hand-drawn
+character is applied to every frame with the same random draws, so wobble and
+pen lifts move with the line rather than flicker."""
+
+from __future__ import annotations
+
+import copy
+import multiprocessing
+import os
+import shutil
+import subprocess
+from concurrent.futures import ProcessPoolExecutor
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+import numpy as np
+import skia
+from numba import njit
+
+from . import color, handdrawn
+from .field import build_field, sample
+from .params import Params
+from .scene import line_styles
+from .tracing import run_tracer
+
+
+def video_params(p: Params) -> Params:
+    """The parameters the video is drawn with. In ``fill`` mode the canvas takes
+    the frame's aspect ratio and keeps the sheet's short side, so line spacing
+    and width stay as they are on paper."""
+    v = copy.deepcopy(p)
+    a = p.animation
+    if a.frame == "fill":
+        short = min(p.canvas.width_mm, p.canvas.height_mm)
+        if a.width_px >= a.height_px:
+            v.canvas.height_mm, v.canvas.width_mm = short, short * a.width_px / a.height_px
+        else:
+            v.canvas.width_mm, v.canvas.height_mm = short, short * a.height_px / a.width_px
+    elif a.frame != "sheet":
+        raise ValueError(f"Unknown animation frame '{a.frame}', use fill or sheet")
+    return v
+
+
+@dataclass
+class Plan:
+    """Everything that stays the same from frame to frame."""
+
+    params: Params
+    seeds: np.ndarray  # (N, 2) mm
+    n_back: np.ndarray  # (N,) points traced backwards from the seed
+    n_fwd: np.ndarray  # (N,) points traced forwards
+    colors: np.ndarray  # (N, 3)
+    opacity: np.ndarray  # (N,)
+    start_s: np.ndarray  # (N,) when each line starts growing
+    reach_mm: np.ndarray  # (N,) arc length from the seed to the far end
+    grown: tuple  # hand-drawn lines of the traced scene: (lines, src, arc from seed)
+
+    @property
+    def n_frames(self) -> int:
+        a = self.params.animation
+        return int(round(a.duration_s * a.fps))
+
+    @property
+    def drift_from_s(self) -> float:
+        a = self.params.animation
+        return a.grow_s + a.hold_s
+
+
+def plan(p: Params) -> Plan:
+    vp = video_params(p)
+    a = vp.animation
+    fld = build_field(vp.canvas, vp.field)
+    tr = run_tracer(fld, vp.canvas, vp.seeding, vp.tracing)
+    lines = tr.lines
+    seeds = np.array([s[:2] for s in tr.seeds], dtype=np.float64).reshape(-1, 2)
+    nb = np.array([s[2] for s in tr.seeds], dtype=np.int64)
+    nf = np.array([s[3] for s in tr.seeds], dtype=np.int64)
+    cols, op = line_styles(vp, lines)
+
+    n = len(lines)
+    window = max(a.grow_s - a.line_grow_s, 0.0)
+    start = np.arange(n) / max(n - 1, 1) * window
+    step = vp.tracing.step_mm
+    reach = np.maximum(nb, nf) * step + max(vp.hand.end_jitter_mm, 0.0)  # overshooting ends too
+
+    drawn, src, arcs = handdrawn.apply(lines, vp.hand, with_arc=True)
+    # Arc distance from the seed, which sits at point n_back of the traced line.
+    from_seed = [np.abs(s - nb[i] * step) for s, i in zip(arcs, src)]
+    return Plan(vp, seeds, nb, nf, cols, op, start, reach, (drawn, src, from_seed))
+
+
+def _ease_out(u: np.ndarray) -> np.ndarray:
+    return 1.0 - (1.0 - u) ** 3
+
+
+def drift_z(pl: Plan, t: float) -> float:
+    """Noise z at time t. Speed ramps up linearly over drift_ramp_s."""
+    a = pl.params.animation
+    s = t - pl.drift_from_s
+    if s <= 0:
+        return pl.params.field.z
+    r = a.drift_ramp_s
+    dist = s * s / (2 * r) if (r > 0 and s < r) else s - r / 2
+    return pl.params.field.z + a.drift_z_per_s * dist
+
+
+def frame_lines(pl: Plan, t: float) -> tuple[list[np.ndarray], np.ndarray]:
+    """The drawn polylines at time t, and the source line of each."""
+    a = pl.params.animation
+    if t < pl.drift_from_s:
+        u = np.clip((t - pl.start_s) / max(a.line_grow_s, 1e-6), 0.0, 1.0)
+        radius = _ease_out(u) * pl.reach_mm
+        drawn, src, from_seed = pl.grown
+        out, keep = [], []
+        for j, (line, d) in enumerate(zip(drawn, from_seed)):
+            cut = _reveal(line, d, radius[src[j]])
+            if cut is not None:
+                out.append(cut)
+                keep.append(src[j])
+        return out, np.array(keep, dtype=np.int64)
+
+    vp = copy.copy(pl.params)
+    vp.field = copy.copy(pl.params.field)
+    vp.field.z = drift_z(pl, t)
+    fld = build_field(vp.canvas, vp.field)
+    pts, offsets = _integrate(pl.seeds, pl.n_back, pl.n_fwd, fld.vx, fld.vy, fld.res_mm, vp.tracing.step_mm)
+    lines = [pts[offsets[i]:offsets[i + 1]] for i in range(len(offsets) - 1)]
+    return handdrawn.apply(lines, vp.hand)
+
+
+def _reveal(line: np.ndarray, d: np.ndarray, r: float) -> np.ndarray | None:
+    """The part of a polyline within arc distance r of the seed. ``d`` is the
+    distance of each point from the seed and falls, then rises, along the line,
+    so the part is one stretch. Its ends are interpolated for smooth growth."""
+    inside = np.nonzero(d <= r)[0]
+    if len(inside) == 0:
+        return None
+    i0, i1 = inside[0], inside[-1]
+    if i0 == 0 and i1 == len(line) - 1:
+        return line
+    pts = line[i0:i1 + 1]
+    if i0 > 0:
+        pts = np.vstack([_lerp(line[i0], line[i0 - 1], d[i0], d[i0 - 1], r), pts])
+    if i1 < len(line) - 1:
+        pts = np.vstack([pts, _lerp(line[i1], line[i1 + 1], d[i1], d[i1 + 1], r)])
+    return pts if len(pts) >= 2 else None
+
+
+def _lerp(a, b, da, db, r):
+    f = (r - da) / (db - da) if db != da else 0.0
+    return a + (b - a) * min(max(f, 0.0), 1.0)
+
+
+@njit(cache=True, fastmath=True)
+def _integrate(seeds, n_back, n_fwd, vx, vy, res, h):
+    """RK4 from every seed for a fixed number of steps each way. Unlike tracing
+    there are no stop tests, so every line keeps its length and point count.
+    Outside the field a line carries on straight (it is clipped when drawn)."""
+    n = seeds.shape[0]
+    offsets = np.zeros(n + 1, dtype=np.int64)
+    for i in range(n):
+        offsets[i + 1] = offsets[i] + n_back[i] + 1 + n_fwd[i]
+    pts = np.empty((offsets[n], 2))
+    for i in range(n):
+        base = offsets[i]
+        nb = n_back[i]
+        pts[base + nb, 0] = seeds[i, 0]
+        pts[base + nb, 1] = seeds[i, 1]
+        for d in range(2):
+            sign = -1.0 if d == 0 else 1.0
+            steps = nb if d == 0 else n_fwd[i]
+            x, y = seeds[i, 0], seeds[i, 1]
+            px, py = 0.0, 0.0
+            for k in range(1, steps + 1):
+                k1x, k1y = sample(vx, vy, res, x, y)
+                k1x *= sign
+                k1y *= sign
+                k2x, k2y = sample(vx, vy, res, x + 0.5 * h * k1x, y + 0.5 * h * k1y)
+                k2x *= sign
+                k2y *= sign
+                k3x, k3y = sample(vx, vy, res, x + 0.5 * h * k2x, y + 0.5 * h * k2y)
+                k3x *= sign
+                k3y *= sign
+                k4x, k4y = sample(vx, vy, res, x + h * k3x, y + h * k3y)
+                k4x *= sign
+                k4y *= sign
+                dx = (k1x + 2 * k2x + 2 * k3x + k4x) / 6.0
+                dy = (k1y + 2 * k2y + 2 * k3y + k4y) / 6.0
+                m = np.sqrt(dx * dx + dy * dy)
+                if m < 1e-6 or (k1x == 0.0 and k1y == 0.0):
+                    dx, dy = px, py  # left the field or hit a sink: keep going straight
+                    if dx == 0.0 and dy == 0.0:
+                        dx = sign
+                else:
+                    dx /= m
+                    dy /= m
+                x += h * dx
+                y += h * dy
+                px, py = dx, dy
+                j = base + nb - k if d == 0 else base + nb + k
+                pts[j, 0] = x
+                pts[j, 1] = y
+    return pts, offsets
+
+
+# ---------- drawing ----------
+
+
+def frame_transform(pl: Plan) -> tuple[float, float, float]:
+    """Pixels per mm and the offset of the canvas inside the frame."""
+    a = pl.params.animation
+    c = pl.params.canvas
+    ss = max(1, a.supersample)
+    w, h = a.width_px * ss, a.height_px * ss
+    k = min(w / c.width_mm, h / c.height_mm)
+    return k, (w - c.width_mm * k) / 2, (h - c.height_mm * k) / 2
+
+
+def render_frame(pl: Plan, t: float) -> np.ndarray:
+    """One (H, W, 3) uint8 frame."""
+    lines, src = frame_lines(pl, t)
+    a = pl.params.animation
+    c = pl.params.canvas
+    ss = max(1, a.supersample)
+    w, h = a.width_px * ss, a.height_px * ss
+    k, ox, oy = frame_transform(pl)
+    bg = color.hex_to_rgb(c.background)
+
+    info = skia.ImageInfo.Make(w, h, skia.ColorType.kRGBA_8888_ColorType, skia.AlphaType.kPremul_AlphaType)
+    surface = skia.Surface.MakeRaster(info)
+    canvas = surface.getCanvas()
+    canvas.clear(skia.Color4f(*bg, 1.0))
+    m = c.margin_mm
+    canvas.clipRect(skia.Rect.MakeLTRB(ox + m * k, oy + m * k, ox + (c.width_mm - m) * k, oy + (c.height_mm - m) * k),
+                    doAntiAlias=True)
+    paint = skia.Paint(AntiAlias=True, Style=skia.Paint.kStroke_Style, StrokeWidth=max(pl.params.stroke.width_mm * k, 0.5),
+                       StrokeCap=skia.Paint.kRound_Cap, StrokeJoin=skia.Paint.kRound_Join)
+    for line, i in zip(lines, src):
+        r, g, b = pl.colors[i]
+        paint.setColor4f(skia.Color4f(float(r), float(g), float(b), float(pl.opacity[i])))
+        canvas.drawPath(_path(line * k + (ox, oy)), paint)
+    arr = np.empty((h, w, 4), dtype=np.uint8)
+    surface.readPixels(info, arr)
+    rgb = arr[:, :, :3]
+    if ss > 1:
+        rgb = rgb.reshape(a.height_px, ss, a.width_px, ss, 3).mean(axis=(1, 3)).round().astype(np.uint8)
+    return np.ascontiguousarray(rgb)
+
+
+def _path(pts: np.ndarray) -> skia.Path:
+    return skia.Path.Polygon([skia.Point(float(x), float(y)) for x, y in pts], False)
+
+
+# ---------- encoding ----------
+
+
+def ffmpeg_exe() -> str:
+    try:
+        import imageio_ffmpeg
+
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        pass
+    exe = shutil.which("ffmpeg")
+    if exe:
+        return exe
+    raise RuntimeError('MP4 export needs ffmpeg: pip install -e ".[video]" (or install ffmpeg)')
+
+
+_PLAN: Plan | None = None
+
+
+def _init_worker(p: Params) -> None:
+    global _PLAN
+    import numba
+
+    numba.set_num_threads(1)  # the processes already use every core
+    _PLAN = plan(p)
+
+
+def _worker_frame(i: int) -> bytes:
+    return render_frame(_PLAN, i / _PLAN.params.animation.fps).tobytes()
+
+
+def save_mp4(p: Params, out: str | Path, workers: int | None = None,
+             progress: Callable[[int, int], None] | None = None) -> Path:
+    """Render every frame and encode H.264 (yuv420p, BT.709) with ffmpeg.
+    Frames are drawn in ``workers`` processes (default: all cores)."""
+    out = Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    a = p.animation
+    n = int(round(a.duration_s * a.fps))
+    cmd = [
+        ffmpeg_exe(), "-y", "-loglevel", "error",
+        "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{a.width_px}x{a.height_px}", "-r", str(a.fps), "-i", "-",
+        "-c:v", "libx264", "-preset", "slow", "-crf", str(a.crf),
+        "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
+        "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+        "-movflags", "+faststart", str(out),
+    ]
+    enc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    workers = workers or max(1, (os.cpu_count() or 2))
+    try:
+        if workers == 1:
+            pl = plan(p)
+            frames = (render_frame(pl, i / a.fps).tobytes() for i in range(n))
+            _feed(enc, frames, n, progress)
+        else:
+            ctx = multiprocessing.get_context("spawn")  # safe with numba threads and GUI toolkits
+            with ProcessPoolExecutor(workers, mp_context=ctx, initializer=_init_worker, initargs=(p,)) as ex:
+                _feed(enc, ex.map(_worker_frame, range(n), chunksize=4), n, progress)
+        enc.stdin.close()
+    except BaseException:
+        enc.kill()
+        raise
+    err = enc.stderr.read().decode(errors="replace")
+    if enc.wait() != 0:
+        raise RuntimeError(f"ffmpeg failed: {err.strip()}")
+    return out
+
+
+def _feed(enc, frames, n, progress) -> None:
+    for i, buf in enumerate(frames):
+        enc.stdin.write(buf)
+        if progress:
+            progress(i + 1, n)

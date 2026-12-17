@@ -139,6 +139,7 @@ class Tracer:
         self.cells_f = np.empty(self.max_steps, dtype=np.int64)
         self.cells_b = np.empty(self.max_steps, dtype=np.int64)
         self.lines: list[np.ndarray] = []
+        self.seeds: list[tuple[float, float, int, int]] = []  # x, y, points back, points forward
 
     def seed_ok(self, x: float, y: float) -> bool:
         bx0, by0, bx1, by1 = self.bounds
@@ -165,10 +166,17 @@ class Tracer:
             return None
         line = np.concatenate([self.buf_b[:nb][::-1], [[x, y]], self.buf_f[:nf]])
         self.lines.append(line)
+        self.seeds.append((x, y, nb, nf))
         return line
 
 
 def trace_all(fld: VectorField, canvas: Canvas, seeding: Seeding, tracing: Tracing) -> list[np.ndarray]:
+    return run_tracer(fld, canvas, seeding, tracing).lines
+
+
+def run_tracer(fld: VectorField, canvas: Canvas, seeding: Seeding, tracing: Tracing) -> Tracer:
+    """Trace every line and return the tracer, which also holds each line's seed
+    (the animation regrows and re-integrates lines from there)."""
     tr = Tracer(fld, canvas, tracing)
     rng = np.random.default_rng(seeding.seed)
     bx0, by0, bx1, by1 = tr.bounds
@@ -178,7 +186,7 @@ def trace_all(fld: VectorField, canvas: Canvas, seeding: Seeding, tracing: Traci
     else:
         for x, y in _seed_points(seeding, tr.bounds, rng):
             tr.trace(x, y)
-    return tr.lines
+    return tr
 
 
 def _streamline_fill(tr: Tracer, rng: np.random.Generator) -> None:
