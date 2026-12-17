@@ -1,7 +1,7 @@
 # Flowfields
 
 Generative line art from simplex-noise flowfields, built for A2 prints at 360 dpi,
-pen-plotter SVGs and (soon) MP4 animation. All geometry is in millimetres, so a
+pen-plotter SVGs and MP4 animation. All geometry is in millimetres, so a
 preset renders identically at preview size and at print size.
 
 | Default | Hand-drawn | Curl, dark |
@@ -19,8 +19,11 @@ Python 3.10 or newer.
 ```bash
 python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install -e ".[ui,dev]"
+pip install -e ".[ui,video,dev]"
 ```
+
+`video` installs `imageio-ffmpeg`, which brings its own ffmpeg. Without it,
+an `ffmpeg` on the PATH is used.
 
 On Linux, skia needs `libegl1` and `libgl1` (`sudo apt install libegl1 libgl1`).
 
@@ -68,6 +71,34 @@ flowfields defaults presets/mine.json
 Every export writes its parameters next to it (`print.tif.json`), so any print
 can be rebuilt exactly.
 
+## Animation (MP4)
+
+```bash
+# Full HD, 24 fps, 30 s: the lines grow, then the field drifts (about 4 min on 4 cores)
+flowfields animate presets/hand_drawn.json -o out/hand_drawn.mp4
+
+# Check one moment first, as a PNG
+flowfields animate presets/hand_drawn.json -o out/t20.png --at 20
+
+# Other size, length or frame rate
+flowfields animate presets/default.json -o out/square.mp4 --size 1080x1080 --seconds 15 --fps 30
+```
+
+The UI exports it too: pick "MP4 animation" under Export. The settings live
+in the preset's `animation` section (and the Animation panel of the editor):
+
+- First the lines grow from their seeds, in the order they were traced (from
+  the centre outwards), each in `line_grow_s`, all done by `grow_s`.
+- After a `hold_s` pause the field drifts along the noise z axis at
+  `drift_z_per_s`, easing in over `drift_ramp_s`. Each line keeps its seed and
+  length and follows the moving field, so lines slowly gather into currents.
+- `frame`: `fill` gives the canvas the video's shape and keeps the sheet's
+  short side, so spacing and line width match the paper; `sheet` shows the
+  whole sheet with bars.
+- `supersample` 2 gives smoother thin lines at four times the render time.
+- Encoding: H.264, yuv420p, BT.709, `crf` 18 (about 50 MB for 30 s), plays in
+  QuickTime, browsers and Premiere/Resolve.
+
 ## Pipeline
 
 `params → field → seeding → tracing → (phase 2 modifiers) → style → Scene → renderers`
@@ -82,6 +113,7 @@ can be rebuilt exactly.
 | `handdrawn.py` | Wobble, tremor, multiple passes, imperfect ends, pen lifts |
 | `render/raster.py` | PNG and 8/16-bit TIFF with skia, rendered in strips to save memory |
 | `render/svg.py` | Mono SVG in mm, path simplification and plotter ordering |
+| `animate.py` | MP4: grow lines from their seeds, re-integrate them in a drifting field, render frames in parallel, encode with ffmpeg |
 | `export.py` | Shared export for CLI and UI, writes the parameters next to the file |
 | `ui/` | Dear PyGui editor: `schema.py` maps controls to parameters, `worker.py` keeps only the newest redraw, `preview.py` fits the sheet and renders 100% details |
 
@@ -107,9 +139,9 @@ pytest
 ## Roadmap
 
 1. Core engine and CLI
-2. Live UI with sliders and presets (Dear PyGui) (this version)
+2. Live UI with sliders and presets (Dear PyGui)
 3. Colour: palette import, ICC profile embedding for print
 4. Print extras: crop marks, soft proofing
 5. Plotter: per-colour layers
-6. Animation: growing lines, then a drifting field, MP4 export
+6. Animation: growing lines, then a drifting field, MP4 export (this version)
 7. Phase 2: geometric modifiers

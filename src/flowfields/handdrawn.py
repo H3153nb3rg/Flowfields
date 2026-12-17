@@ -14,26 +14,35 @@ def is_clean(h: HandDrawn) -> bool:
             and h.end_jitter_mm == 0 and h.gap_rate_per_m == 0)
 
 
-def apply(lines: list[np.ndarray], h: HandDrawn) -> tuple[list[np.ndarray], np.ndarray]:
-    """Return new polylines and, for each, the index of its source line."""
+def apply(lines: list[np.ndarray], h: HandDrawn, with_arc: bool = False):
+    """Return new polylines and, for each, the index of its source line.
+
+    With ``with_arc``, also return for every new point its arc position (mm)
+    along the source line, so an animation can grow the drawn strokes exactly
+    like the traced line they come from."""
     if is_clean(h):
-        return lines, np.arange(len(lines))
+        src = np.arange(len(lines))
+        return (lines, src, [_arc(l) for l in lines]) if with_arc else (lines, src)
     rng = np.random.default_rng(h.seed)
     perm = noise.permutation(h.seed + 7)
     out: list[np.ndarray] = []
+    arcs: list[np.ndarray] = []
     src: list[int] = []
     for li, line in enumerate(lines):
         if len(line) < 2:
             continue
+        s_line = _arc(line)
         for p in range(max(1, h.passes)):
-            pl = _jitter_ends(line, h.end_jitter_mm, rng)
+            pl, s = _jitter_ends(line, s_line, h.end_jitter_mm, rng)
             if len(pl) < 2:
                 continue
             pl = _displace(pl, h, perm, li, p, rng)
-            for piece in _gaps(pl, h, rng):
-                out.append(piece)
+            for a, b in _gaps(pl, h, rng):
+                out.append(pl[a:b])
+                arcs.append(s[a:b])
                 src.append(li)
-    return out, np.array(src, dtype=np.int64)
+    src_arr = np.array(src, dtype=np.int64)
+    return (out, src_arr, arcs) if with_arc else (out, src_arr)
 
 
 def _arc(pl: np.ndarray) -> np.ndarray:
@@ -46,24 +55,27 @@ def _normals(pl: np.ndarray) -> np.ndarray:
     return np.stack([-d[:, 1], d[:, 0]], axis=1)
 
 
-def _jitter_ends(pl: np.ndarray, j: float, rng) -> np.ndarray:
+def _jitter_ends(pl: np.ndarray, s: np.ndarray, j: float, rng) -> tuple[np.ndarray, np.ndarray]:
+    """Trim or overshoot both ends. ``s`` is the arc position of each point,
+    carried along (and extended past the ends for overshoots)."""
     if j <= 0:
-        return pl
-    s = _arc(pl)
+        return pl, s
     total = s[-1]
     a = rng.uniform(-j, j)  # >0 trims, <0 overshoots
     b = rng.uniform(-j, j)
     keep = (s >= max(a, 0)) & (s <= total - max(b, 0))
-    pl = pl[keep]
+    pl, s = pl[keep], s[keep]
     if len(pl) < 2:
-        return pl
+        return pl, s
     if a < 0:
         t = pl[0] - pl[1]
         pl = np.vstack([pl[0] + t / (np.linalg.norm(t) + 1e-12) * -a, pl])
+        s = np.concatenate([[s[0] + a], s])
     if b < 0:
         t = pl[-1] - pl[-2]
         pl = np.vstack([pl, pl[-1] + t / (np.linalg.norm(t) + 1e-12) * -b])
-    return pl
+        s = np.concatenate([s, [s[-1] - b]])
+    return pl, s
 
 
 def _displace(pl, h: HandDrawn, perm, li: int, p: int, rng) -> np.ndarray:
@@ -81,13 +93,14 @@ def _displace(pl, h: HandDrawn, perm, li: int, p: int, rng) -> np.ndarray:
     return pl + _normals(pl) * off[:, None]
 
 
-def _gaps(pl: np.ndarray, h: HandDrawn, rng) -> list[np.ndarray]:
+def _gaps(pl: np.ndarray, h: HandDrawn, rng) -> list[tuple[int, int]]:
+    """Split at pen lifts. Returns (start, end) index ranges of the pieces."""
     if h.gap_rate_per_m <= 0:
-        return [pl]
+        return [(0, len(pl))]
     s = _arc(pl)
     n = rng.poisson(h.gap_rate_per_m * s[-1] / 1000.0)
     if n == 0:
-        return [pl]
+        return [(0, len(pl))]
     mask = np.ones(len(pl), dtype=bool)
     for c in rng.uniform(0, s[-1], n):
         mask &= np.abs(s - c) > h.gap_length_mm / 2
@@ -96,8 +109,8 @@ def _gaps(pl: np.ndarray, h: HandDrawn, rng) -> list[np.ndarray]:
         if m and start is None:
             start = i
         elif not m and start is not None:
-            pieces.append(pl[start:i])
+            pieces.append((start, i))
             start = None
     if start is not None:
-        pieces.append(pl[start:])
-    return [q for q in pieces if len(q) >= 2]
+        pieces.append((start, len(pl)))
+    return [(a, b) for a, b in pieces if b - a >= 2]

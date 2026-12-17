@@ -34,6 +34,7 @@ EXPORT_KINDS = {
     "TIFF colour, 16-bit": (".tif", 16),
     "TIFF colour, 8-bit": (".tif", 8),
     "SVG mono (plotter)": (".svg", 8),
+    "MP4 animation": (".mp4", 8),
 }
 
 
@@ -55,6 +56,7 @@ class App:
         self.view_size = (900, 900)
         self.exporting = False
         self.export_msg: str | None = None
+        self.export_done = False
         self.preview_worker = LatestWorker(self._compute_preview, "preview")
         self.detail_worker = LatestWorker(self._compute_detail, "detail")
 
@@ -198,8 +200,12 @@ class App:
     def update_export_info(self, *_):
         kind = dpg.get_value("export_kind")
         c = self.params.canvas
+        a = self.params.animation
         if kind.startswith("SVG"):
             text = f"{c.width_mm:.0f} x {c.height_mm:.0f} mm, black, one path per line"
+        elif kind.startswith("MP4"):
+            text = (f"{a.width_px} x {a.height_px} px, {a.fps} fps, {a.duration_s:g} s "
+                    f"({round(a.duration_s * a.fps)} frames, settings under Animation)")
         else:
             k = dpg.get_value("export_dpi") / MM_PER_INCH
             w, h = round(c.width_mm * k), round(c.height_mm * k)
@@ -216,15 +222,27 @@ class App:
         self.exporting = True
         dpg.configure_item("export_btn", enabled=False)
         self.say(f"Exporting {out.name}...")
+        t0 = time.perf_counter()
+
+        def progress(i, n):
+            el = time.perf_counter() - t0
+            self.export_msg = f"Exporting {out.name}: frame {i}/{n}, about {el / i * (n - i):.0f} s left"
 
         def run():
+            nonlocal t0
             t0 = time.perf_counter()
             try:
-                export(build_scene(params), params, out, dpi, bits)
+                if out.suffix == ".mp4":
+                    from ..animate import save_mp4
+                    save_mp4(params, out, progress=progress)
+                    params.to_json(out.with_suffix(".mp4.json"))
+                else:
+                    export(build_scene(params), params, out, dpi, bits)
                 self.export_msg = f"Wrote {out} in {time.perf_counter() - t0:.1f} s"
             except Exception as e:
                 self.export_msg = f"Export failed: {e}"
             self.exporting = False
+            self.export_done = True
 
         threading.Thread(target=run, daemon=True).start()
 
@@ -302,6 +320,8 @@ class App:
         if self.export_msg:
             self.say(self.export_msg)
             self.export_msg = None
+        if self.export_done:
+            self.export_done = False
             dpg.configure_item("export_btn", enabled=True)
 
     # ---------- layout ----------

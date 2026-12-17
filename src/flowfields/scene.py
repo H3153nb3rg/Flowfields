@@ -54,14 +54,20 @@ def trace_lines(p: Params, t: dict[str, float] | None = None) -> list[np.ndarray
     return lines
 
 
+def line_styles(p: Params, lines: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
+    """Colour (N, 3) and opacity (N,) of each traced line."""
+    pal = np.array(color.palette(p.color))
+    idx = color.assign(lines, p.color, p.canvas.width_mm, p.canvas.height_mm)
+    rng = np.random.default_rng(p.color.seed + 2)
+    op = np.clip(p.stroke.opacity + rng.normal(0, p.stroke.opacity_jitter, len(lines)), 0.05, 1.0)
+    return (pal[idx] if len(lines) else np.zeros((0, 3))), op
+
+
 def style_scene(p: Params, lines: list[np.ndarray], t: dict[str, float] | None = None) -> Scene:
     t = {} if t is None else t
     t0 = time.perf_counter()
-    pal = np.array(color.palette(p.color))
-    idx = color.assign(lines, p.color, p.canvas.width_mm, p.canvas.height_mm)
+    cols, base_op = line_styles(p, lines)
     drawn, src = handdrawn.apply(lines, p.hand)
-    rng = np.random.default_rng(p.color.seed + 2)
-    base_op = np.clip(p.stroke.opacity + rng.normal(0, p.stroke.opacity_jitter, len(lines)), 0.05, 1.0)
     t["style"] = time.perf_counter() - t0
 
     return Scene(
@@ -69,7 +75,7 @@ def style_scene(p: Params, lines: list[np.ndarray], t: dict[str, float] | None =
         height_mm=p.canvas.height_mm,
         background=color.hex_to_rgb(p.canvas.background),
         lines=drawn,
-        colors=pal[idx[src]] if len(src) else np.zeros((0, 3)),
+        colors=cols[src] if len(src) else np.zeros((0, 3)),
         opacity=base_op[src] if len(src) else np.zeros(0),
         width_mm_stroke=p.stroke.width_mm,
         timings=t,
