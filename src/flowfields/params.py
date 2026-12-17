@@ -102,6 +102,15 @@ class Animation:
     hold_s: float = 1.0  # pause between growing and drifting
     drift_z_per_s: float = 0.025  # noise z units per second once drifting
     drift_ramp_s: float = 3.0  # drift eases in over this time
+    drift_mode: str = "water"  # water: lines as coupled damped strings | follow: lines just follow the field
+    water_hz: float = 0.4  # how fast a line swings back to the flow
+    water_damping: float = 0.25  # 0 = swings forever, 1 = no overshoot
+    ripple_mm_s: float = 40.0  # speed of waves along a line
+    repel: float = 1.0  # how hard lines keep their spacing
+    fuzz_mm: float = 0.6  # slow random wandering of each line
+    fuzz_wavelength_mm: float = 60.0
+    fill_gaps: bool = True  # new lines fade in where gaps open, squeezed lines fade out
+    fade_s: float = 1.5
     supersample: int = 1  # render at N x size and scale down (smoother, N^2 slower)
     crf: int = 18  # H.264 quality, lower = better and bigger
 
