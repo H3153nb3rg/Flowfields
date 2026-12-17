@@ -1,0 +1,103 @@
+"""Hand-drawn character: wobble, tremor, multiple passes, imperfect ends and
+pen lifts. It changes the geometry itself, so a pen plotter draws it too."""
+
+from __future__ import annotations
+
+import numpy as np
+
+from . import noise
+from .params import HandDrawn
+
+
+def is_clean(h: HandDrawn) -> bool:
+    return (h.wobble_mm == 0 and h.tremor_mm == 0 and h.passes <= 1 and h.pass_spread_mm == 0
+            and h.end_jitter_mm == 0 and h.gap_rate_per_m == 0)
+
+
+def apply(lines: list[np.ndarray], h: HandDrawn) -> tuple[list[np.ndarray], np.ndarray]:
+    """Return new polylines and, for each, the index of its source line."""
+    if is_clean(h):
+        return lines, np.arange(len(lines))
+    rng = np.random.default_rng(h.seed)
+    perm = noise.permutation(h.seed + 7)
+    out: list[np.ndarray] = []
+    src: list[int] = []
+    for li, line in enumerate(lines):
+        if len(line) < 2:
+            continue
+        for p in range(max(1, h.passes)):
+            pl = _jitter_ends(line, h.end_jitter_mm, rng)
+            if len(pl) < 2:
+                continue
+            pl = _displace(pl, h, perm, li, p, rng)
+            for piece in _gaps(pl, h, rng):
+                out.append(piece)
+                src.append(li)
+    return out, np.array(src, dtype=np.int64)
+
+
+def _arc(pl: np.ndarray) -> np.ndarray:
+    return np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(pl, axis=0), axis=1))])
+
+
+def _normals(pl: np.ndarray) -> np.ndarray:
+    d = np.gradient(pl, axis=0)
+    d /= np.linalg.norm(d, axis=1, keepdims=True) + 1e-12
+    return np.stack([-d[:, 1], d[:, 0]], axis=1)
+
+
+def _jitter_ends(pl: np.ndarray, j: float, rng) -> np.ndarray:
+    if j <= 0:
+        return pl
+    s = _arc(pl)
+    total = s[-1]
+    a = rng.uniform(-j, j)  # >0 trims, <0 overshoots
+    b = rng.uniform(-j, j)
+    keep = (s >= max(a, 0)) & (s <= total - max(b, 0))
+    pl = pl[keep]
+    if len(pl) < 2:
+        return pl
+    if a < 0:
+        t = pl[0] - pl[1]
+        pl = np.vstack([pl[0] + t / (np.linalg.norm(t) + 1e-12) * -a, pl])
+    if b < 0:
+        t = pl[-1] - pl[-2]
+        pl = np.vstack([pl, pl[-1] + t / (np.linalg.norm(t) + 1e-12) * -b])
+    return pl
+
+
+def _displace(pl, h: HandDrawn, perm, li: int, p: int, rng) -> np.ndarray:
+    s = _arc(pl)
+    off = np.zeros(len(pl))
+    lane = li * 0.731 + p * 31.7
+    if h.wobble_mm > 0:
+        off += h.wobble_mm * noise.fbm_points(s / h.wobble_wavelength_mm, np.full(len(s), lane), 0.0,
+                                              2, 2.0, 0.5, perm, noise.GRAD3)
+    if h.tremor_mm > 0:
+        off += h.tremor_mm * noise.fbm_points(s / h.tremor_wavelength_mm, np.full(len(s), lane + 101.3), 3.3,
+                                              1, 2.0, 0.5, perm, noise.GRAD3)
+    if p > 0 and h.pass_spread_mm > 0:
+        off += rng.normal(0, h.pass_spread_mm)
+    return pl + _normals(pl) * off[:, None]
+
+
+def _gaps(pl: np.ndarray, h: HandDrawn, rng) -> list[np.ndarray]:
+    if h.gap_rate_per_m <= 0:
+        return [pl]
+    s = _arc(pl)
+    n = rng.poisson(h.gap_rate_per_m * s[-1] / 1000.0)
+    if n == 0:
+        return [pl]
+    mask = np.ones(len(pl), dtype=bool)
+    for c in rng.uniform(0, s[-1], n):
+        mask &= np.abs(s - c) > h.gap_length_mm / 2
+    pieces, start = [], None
+    for i, m in enumerate(mask):
+        if m and start is None:
+            start = i
+        elif not m and start is not None:
+            pieces.append(pl[start:i])
+            start = None
+    if start is not None:
+        pieces.append(pl[start:])
+    return [q for q in pieces if len(q) >= 2]

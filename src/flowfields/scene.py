@@ -1,0 +1,60 @@
+"""The pipeline: parameters -> field -> seeds -> lines -> (modifiers) -> style.
+
+The result is a Scene: styled polylines in millimetres. Every renderer
+(preview, PNG/TIFF, SVG, video) draws the same Scene."""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from . import color, handdrawn
+from .field import build_field
+from .params import Params
+from .tracing import trace_all
+
+
+@dataclass
+class Scene:
+    width_mm: float
+    height_mm: float
+    background: tuple[float, float, float]
+    lines: list[np.ndarray]  # each (N, 2) in mm
+    colors: np.ndarray  # (len(lines), 3) sRGB 0..1
+    opacity: np.ndarray  # (len(lines),)
+    width_mm_stroke: float
+    timings: dict[str, float] = field(default_factory=dict)
+
+
+def build_scene(p: Params) -> Scene:
+    t = {}
+    t0 = time.perf_counter()
+    fld = build_field(p.canvas, p.field)
+    t["field"] = time.perf_counter() - t0
+
+    t0 = time.perf_counter()
+    lines = trace_all(fld, p.canvas, p.seeding, p.tracing)
+    t["tracing"] = time.perf_counter() - t0
+
+    # Phase 2: geometric modifiers will slot in here.
+
+    t0 = time.perf_counter()
+    pal = np.array(color.palette(p.color))
+    idx = color.assign(lines, p.color, p.canvas.width_mm, p.canvas.height_mm)
+    drawn, src = handdrawn.apply(lines, p.hand)
+    rng = np.random.default_rng(p.color.seed + 2)
+    base_op = np.clip(p.stroke.opacity + rng.normal(0, p.stroke.opacity_jitter, len(lines)), 0.05, 1.0)
+    t["style"] = time.perf_counter() - t0
+
+    return Scene(
+        width_mm=p.canvas.width_mm,
+        height_mm=p.canvas.height_mm,
+        background=color.hex_to_rgb(p.canvas.background),
+        lines=drawn,
+        colors=pal[idx[src]] if len(src) else np.zeros((0, 3)),
+        opacity=base_op[src] if len(src) else np.zeros(0),
+        width_mm_stroke=p.stroke.width_mm,
+        timings=t,
+    )
