@@ -14,11 +14,48 @@ Detail of `hand_drawn` at 360 dpi, 100%:
 
 ## Install
 
-Python 3.10 or newer.
+Use **64-bit Python 3.10 to 3.14**. Python 3.12 is the safest choice.
+
+| Part | Python versions with ready-made packages |
+|---|---|
+| Engine, CLI, export (`numpy`, `numba`, `skia-python`) | 3.10 to 3.15 |
+| Live editor, extra `ui` (`dearpygui`) | 3.10 to 3.14, 64-bit only (not Windows on ARM) |
+
+If pip says `Could not find a version that satisfies the requirement
+dearpygui>=2.0 ... (from versions: none)`, your Python is too new (for
+example 3.15) or 32-bit. Dear PyGui publishes packages for a new Python
+some months after its release. You don't need to uninstall your Python:
+install 3.12 next to it and build the project's environment with that.
+The long "Ignored the following versions" list before that error is only
+pip skipping old releases and can be ignored.
+
+### Windows
+
+1. Install 64-bit Python 3.12 next to any other version, either with the
+   Python install manager (`py install 3.12`) or the "Windows installer
+   (64-bit)" from [python.org](https://www.python.org/downloads/windows/).
+2. In the project folder, create and activate the environment with 3.12:
+
+   ```bat
+   py -3.12 -m venv .venv
+   .venv\Scripts\activate
+   python --version
+   pip install -e ".[ui,video,dev]"
+   ```
+
+   `python --version` should print `Python 3.12.x`. In PowerShell, if
+   activation is blocked, run
+   `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once.
+
+Inside the activated environment, `python` and `flowfields` use 3.12,
+whatever your default Python is. If you already made a `.venv` with another
+version, delete the `.venv` folder and create it again.
+
+### macOS and Linux
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate        # Windows: .venv\Scripts\activate
+python3.12 -m venv .venv
+source .venv/bin/activate
 pip install -e ".[ui,video,dev]"
 ```
 
