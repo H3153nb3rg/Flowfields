@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 import skia
 
+from ..modifiers import band_ring
 from ..scene import Scene
 
 MM_PER_INCH = 25.4
@@ -36,6 +37,10 @@ def render_region(scene: Scene, dpi: float, x_mm: float, y_mm: float, w: int, h:
     # Bounding boxes in pixels, to skip lines outside a strip.
     boxes = np.array([[l[:, 1].min(), l[:, 1].max()] for l in scene.lines]) * k - oy if scene.lines else np.zeros((0, 2))
     paths = [_path(l * k - (ox, oy)) for l in scene.lines]
+    rings = [band_ring(b) for b in scene.bands]
+    band_boxes = np.array([[r[:, 1].min(), r[:, 1].max()] for r in rings]) * k - oy if rings else np.zeros((0, 2))
+    band_paths = [_path(r * k - (ox, oy), close=True) for r in rings]
+    above = len(scene.lines) if scene.above is None else scene.above
     stroke_px = max(scene.width_mm_stroke * k, 0.5)
     pad = stroke_px
 
@@ -54,10 +59,16 @@ def render_region(scene: Scene, dpi: float, x_mm: float, y_mm: float, w: int, h:
         paint = skia.Paint(AntiAlias=True, Style=skia.Paint.kStroke_Style, StrokeWidth=stroke_px,
                            StrokeCap=skia.Paint.kRound_Cap, StrokeJoin=skia.Paint.kRound_Join)
         visible = np.nonzero((boxes[:, 1] >= y0 - pad) & (boxes[:, 0] <= y0 + sh + pad))[0] if len(boxes) else []
-        for i in visible:
-            r, g, b = scene.colors[i]
-            paint.setColor4f(skia.Color4f(float(r), float(g), float(b), float(scene.opacity[i])))
-            canvas.drawPath(paths[i], paint)
+        visible_bands = (np.nonzero((band_boxes[:, 1] >= y0 - pad) & (band_boxes[:, 0] <= y0 + sh + pad))[0]
+                         if len(band_boxes) else [])
+        _draw_lines(canvas, paint, paths, scene, [i for i in visible if i < above])
+        fill = skia.Paint(AntiAlias=True, Style=skia.Paint.kFill_Style)
+        for i in visible_bands:
+            r, g, b = scene.band_colors[i]
+            p = fill if scene.bands[i].fill else paint
+            p.setColor4f(skia.Color4f(float(r), float(g), float(b), float(scene.band_opacity[i])))
+            canvas.drawPath(band_paths[i], p)
+        _draw_lines(canvas, paint, paths, scene, [i for i in visible if i >= above])
         arr = np.empty((sh, w, 4), dtype=np_type)
         surface.readPixels(info, arr)
         if bits == 16:
@@ -67,11 +78,20 @@ def render_region(scene: Scene, dpi: float, x_mm: float, y_mm: float, w: int, h:
     return out
 
 
-def _path(pts: np.ndarray) -> skia.Path:
+def _draw_lines(canvas, paint, paths, scene: Scene, idx) -> None:
+    for i in idx:
+        r, g, b = scene.colors[i]
+        paint.setColor4f(skia.Color4f(float(r), float(g), float(b), float(scene.opacity[i])))
+        canvas.drawPath(paths[i], paint)
+
+
+def _path(pts: np.ndarray, close: bool = False) -> skia.Path:
     path = skia.Path()
     path.moveTo(float(pts[0, 0]), float(pts[0, 1]))
     for x, y in pts[1:]:
         path.lineTo(float(x), float(y))
+    if close:
+        path.close()
     return path
 
 

@@ -17,7 +17,11 @@ so there is no visible cut. Two modes:
 
 Colours and opacities are fixed per line. Hand-drawn character draws its
 random numbers per line, so wobble and pen lifts move with the line rather
-than flicker."""
+than flicker.
+
+Phase 2 modifiers (ribbons) are laid out once on the traced lines and rebuilt
+on the moving lines in every frame, so a ribbon grows with its line and then
+rides it on the water."""
 
 from __future__ import annotations
 
@@ -36,10 +40,11 @@ import numpy as np
 import skia
 from numba import njit
 
-from . import color, handdrawn
+from . import color, handdrawn, modifiers
 from .field import build_field, sample
+from .modifiers import band_ring, reveal_band
 from .params import Params
-from .scene import line_styles
+from .scene import line_palette, line_styles, style_geometry
 from .tracing import run_tracer
 
 
@@ -73,6 +78,10 @@ class Plan:
     start_s: np.ndarray  # (N,) when each line starts growing
     reach_mm: np.ndarray  # (N,) arc length from the seed to the far end
     grown: tuple  # hand-drawn lines of the traced scene: (lines, src, arc from seed)
+    layouts: list | None = None  # phase 2 modifier layouts, None without modifiers
+    pal: np.ndarray | None = None  # palette, and each traced line's index in it
+    pal_idx: np.ndarray | None = None
+    grown_bands: tuple | None = None  # (bands of the traced scene, lines drawn below them)
 
     @property
     def n_frames(self) -> int:
@@ -102,6 +111,14 @@ def plan(p: Params) -> Plan:
     step = vp.tracing.step_mm
     reach = np.maximum(nb, nf) * step + max(vp.hand.end_jitter_mm, 0.0)  # overshooting ends too
 
+    if modifiers.enabled(vp):
+        layouts = modifiers.layout(vp, lines)
+        pal, pal_idx, _ = line_palette(vp, lines)
+        st = style_geometry(vp, modifiers.realize(layouts, lines), pal, pal_idx, with_arc=True)
+        from_seed = [np.abs(s - nb[i] * step) for s, i in zip(st.arcs, st.src)]
+        return Plan(vp, seeds, nb, nf, cols, op, start, reach, (st.lines, st.src, from_seed),
+                    layouts, pal, pal_idx, (st.bands, st.above))
+
     # Keyed hand-drawn randomness: each line keeps its look in every frame, also
     # once the water drift adds and removes lines.
     drawn, src, arcs = handdrawn.apply(lines, vp.hand, with_arc=True, keys=np.arange(n), nominal_len=(nb + nf) * step)
@@ -125,20 +142,48 @@ def drift_z(pl: Plan, t: float) -> float:
     return pl.params.field.z + a.drift_z_per_s * dist
 
 
+@dataclass
+class Shapes:
+    """Phase 2 bands of one frame, with what draws them."""
+
+    bands: list
+    colors: np.ndarray  # (len(bands), 3)
+    src: np.ndarray  # source line position of each band (for opacity)
+    above: int | None  # lines[above:] go on top of the bands
+
+
 def frame_lines(pl: Plan, t: float) -> tuple[list[np.ndarray], np.ndarray]:
     """The drawn polylines at time t, and the source line of each."""
+    lines, src, _ = frame_geometry(pl, t)
+    return lines, src
+
+
+def frame_geometry(pl: Plan, t: float) -> tuple[list[np.ndarray], np.ndarray, Shapes | None]:
+    """The drawn polylines at time t, the source line of each, and the bands."""
     a = pl.params.animation
     if t < pl.drift_from_s:
         u = np.clip((t - pl.start_s) / max(a.line_grow_s, 1e-6), 0.0, 1.0)
         radius = _ease_out(u) * pl.reach_mm
         drawn, src, from_seed = pl.grown
         out, keep = [], []
+        ab = pl.grown_bands[1] if pl.grown_bands is not None else None  # first line above the bands
+        above = None
         for j, (line, d) in enumerate(zip(drawn, from_seed)):
+            if j == ab:
+                above = len(out)
             cut = _reveal(line, d, radius[src[j]])
             if cut is not None:
                 out.append(cut)
                 keep.append(src[j])
-        return out, np.array(keep, dtype=np.int64)
+        if ab is not None and above is None:
+            above = len(out)
+        shapes = None
+        if pl.grown_bands is not None:
+            step = pl.params.tracing.step_mm
+            bands = [rb for b in pl.grown_bands[0]
+                     if (rb := reveal_band(b, pl.n_back[b.ref] * step, radius[b.ref])) is not None]
+            shapes = _shapes(pl, bands, np.arange(len(pl.seeds)), above)
+        return out, np.array(keep, dtype=np.int64), shapes
 
     vp = copy.copy(pl.params)
     vp.field = copy.copy(pl.params.field)
@@ -146,8 +191,29 @@ def frame_lines(pl: Plan, t: float) -> tuple[list[np.ndarray], np.ndarray]:
     fld = build_field(vp.canvas, vp.field)
     pts, offsets = _integrate(pl.seeds, pl.n_back, pl.n_fwd, fld.vx, fld.vy, fld.res_mm, vp.tracing.step_mm)
     lines = [pts[offsets[i]:offsets[i + 1]] for i in range(len(offsets) - 1)]
-    return handdrawn.apply(lines, vp.hand, keys=np.arange(len(lines)),
-                           nominal_len=(pl.n_back + pl.n_fwd) * vp.tracing.step_mm)
+    if pl.layouts is not None:
+        return _modified(pl, lines, np.arange(len(lines)))
+    drawn, src = handdrawn.apply(lines, vp.hand, keys=np.arange(len(lines)),
+                                 nominal_len=(pl.n_back + pl.n_fwd) * vp.tracing.step_mm)
+    return drawn, src, None
+
+
+def _modified(pl: Plan, lines: list[np.ndarray], keys: np.ndarray):
+    """Rebuild the modifier layouts on moved lines and hand-draw the result."""
+    n = len(pl.pal_idx)
+    pal_idx = np.where(keys < n, pl.pal_idx[np.minimum(keys, max(n - 1, 0))], 0) if n else np.zeros(len(keys), int)
+    st = style_geometry(pl.params, modifiers.realize(pl.layouts, lines, keys), pl.pal, pal_idx)
+    return st.lines, st.src, Shapes(st.bands, st.band_colors, st.band_src, st.above)
+
+
+def _shapes(pl: Plan, bands: list, keys: np.ndarray, above) -> Shapes:
+    src = np.array([b.ref for b in bands], dtype=np.int64)
+    if bands:
+        shift = np.array([b.shift for b in bands], dtype=np.int64)
+        cols = pl.pal[(pl.pal_idx[keys[src]] + shift) % len(pl.pal)]
+    else:
+        cols = np.zeros((0, 3))
+    return Shapes(bands, cols, src, above)
 
 
 def _reveal(line: np.ndarray, d: np.ndarray, r: float) -> np.ndarray | None:
@@ -257,9 +323,12 @@ def jobs(pl: Plan):
 
 def draw_job(pl: Plan, job) -> np.ndarray:
     if job[0] == "t":
-        lines, src = frame_lines(pl, job[1])
-        return draw(pl, lines, src, pl.colors, pl.opacity)
+        lines, src, shapes = frame_geometry(pl, job[1])
+        return draw(pl, lines, src, pl.colors, pl.opacity, shapes)
     _, lines, keys, nominal, colors, opacity = job
+    if pl.layouts is not None:
+        drawn, src, shapes = _modified(pl, lines, keys)
+        return draw(pl, drawn, src, colors, opacity, shapes)
     drawn, src = handdrawn.apply(lines, pl.params.hand, keys=keys, nominal_len=nominal)
     return draw(pl, drawn, src, colors, opacity)
 
@@ -276,8 +345,9 @@ def render_frame(pl: Plan, t: float) -> np.ndarray:
     return draw_job(pl, ("t", t))
 
 
-def draw(pl: Plan, lines, src, colors, opacity) -> np.ndarray:
-    """Draw polylines; ``colors`` and ``opacity`` are looked up by ``src``."""
+def draw(pl: Plan, lines, src, colors, opacity, shapes: Shapes | None = None) -> np.ndarray:
+    """Draw polylines; ``colors`` and ``opacity`` are looked up by ``src``.
+    Bands (``shapes``) go between lines[:above] and lines[above:]."""
     a = pl.params.animation
     c = pl.params.canvas
     ss = max(1, a.supersample)
@@ -294,12 +364,26 @@ def draw(pl: Plan, lines, src, colors, opacity) -> np.ndarray:
                     doAntiAlias=True)
     paint = skia.Paint(AntiAlias=True, Style=skia.Paint.kStroke_Style, StrokeWidth=max(pl.params.stroke.width_mm * k, 0.5),
                        StrokeCap=skia.Paint.kRound_Cap, StrokeJoin=skia.Paint.kRound_Join)
-    for line, i in zip(lines, src):
-        if opacity[i] <= 0.002:
-            continue
-        r, g, b = colors[i]
-        paint.setColor4f(skia.Color4f(float(r), float(g), float(b), float(opacity[i])))
-        canvas.drawPath(_path(line * k + (ox, oy)), paint)
+    above = len(lines) if shapes is None or shapes.above is None else shapes.above
+
+    def stroke(sel):
+        for line, i in sel:
+            if opacity[i] <= 0.002:
+                continue
+            r, g, b = colors[i]
+            paint.setColor4f(skia.Color4f(float(r), float(g), float(b), float(opacity[i])))
+            canvas.drawPath(_path(line * k + (ox, oy)), paint)
+
+    stroke(zip(lines[:above], src[:above]))
+    if shapes is not None:
+        fill = skia.Paint(AntiAlias=True, Style=skia.Paint.kFill_Style)
+        for b, (r, g, bl), i in zip(shapes.bands, shapes.colors, shapes.src):
+            if opacity[i] <= 0.002:
+                continue
+            pt = fill if b.fill else paint
+            pt.setColor4f(skia.Color4f(float(r), float(g), float(bl), float(opacity[i])))
+            canvas.drawPath(_path(band_ring(b) * k + (ox, oy), True), pt)
+    stroke(zip(lines[above:], src[above:]))
     arr = np.empty((h, w, 4), dtype=np.uint8)
     surface.readPixels(info, arr)
     rgb = arr[:, :, :3]
@@ -308,8 +392,8 @@ def draw(pl: Plan, lines, src, colors, opacity) -> np.ndarray:
     return np.ascontiguousarray(rgb)
 
 
-def _path(pts: np.ndarray) -> skia.Path:
-    return skia.Path.Polygon([skia.Point(float(x), float(y)) for x, y in pts], False)
+def _path(pts: np.ndarray, close: bool = False) -> skia.Path:
+    return skia.Path.Polygon([skia.Point(float(x), float(y)) for x, y in pts], close)
 
 
 # ---------- encoding ----------

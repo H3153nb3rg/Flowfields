@@ -10,7 +10,7 @@ import numpy as np
 
 from ..params import Params
 from ..render.raster import MM_PER_INCH, render_region
-from ..scene import Scene, geometry_key, style_scene, trace_lines
+from ..scene import Scene, geometry_key, modifier_key, modify, style_scene, trace_lines
 
 
 @dataclass
@@ -35,18 +35,26 @@ def to_rgba(rgb8: np.ndarray) -> np.ndarray:
 
 
 class SceneCache:
-    """Keeps the last traced lines, so colour and hand-drawn edits only restyle."""
+    """Keeps the last traced lines and modifier result, so colour and
+    hand-drawn edits only restyle, and ribbon edits skip tracing."""
 
     def __init__(self):
         self._key = None
         self._lines = None
+        self._mkey = None
+        self._geom = None
 
     def scene(self, p: Params, t: dict[str, float]) -> Scene:
         key = geometry_key(p)
         if key != self._key:
             self._lines = trace_lines(p, t)
             self._key = key
-        return style_scene(p, self._lines, t)
+            self._mkey = None
+        mkey = modifier_key(p)
+        if mkey != self._mkey:
+            self._geom = modify(p, self._lines, t)
+            self._mkey = mkey
+        return style_scene(p, self._lines, t, self._geom)
 
 
 def make_preview(params: Params, max_w: int, max_h: int, cache: SceneCache | None = None) -> Preview:

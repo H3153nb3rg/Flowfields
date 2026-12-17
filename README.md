@@ -107,9 +107,55 @@ in the preset's `animation` section (and the Animation panel of the editor):
 - Encoding: H.264, yuv420p, BT.709, `crf` 18 (about 50 MB for 30 s), plays in
   QuickTime, browsers and Premiere/Resolve.
 
+## Ribbons (phase 2)
+
+```bash
+flowfields render presets/ribbons.json -o out/ribbons.png --dpi 100
+flowfields render presets/ribbons_segmented_dark.json -o out/plot.svg
+```
+
+| `ribbons` | `ribbons_segmented_dark` |
+| --- | --- |
+| ![ribbons](docs/samples/ribbons.jpg) | ![segmented](docs/samples/ribbons_segmented_dark.jpg) |
+
+Detail of `ribbons` at 360 dpi, 100% (hand-drawn edges):
+
+![ribbon detail](docs/samples/ribbons_crop_360dpi.jpg)
+
+The first geometric modifier, after Tyler Hobbs' Fidenza: the traced lines
+become bands of varying width. Lines are visited longest first; each gets a
+width between `width_min_mm` and `width_max_mm` (`size_bias` above 1 makes
+narrow ones more common) and keeps only the stretches where its band stays
+`gap_mm` clear of every band placed before it, inside the margins, and where
+the line does not bend so tightly that the inner edge would fold. So wide
+ribbons take the space first and the narrower ones flow around them, without
+overlaps. Turn it on with `ribbons.enabled` (preset section `ribbons`, editor
+panel "Ribbons (phase 2)").
+
+- `style`: `solid` bands; `segmented` bands cut into blocks of about
+  `segment_mm`, each in its own palette colour, `segment_gap_mm` apart;
+  `outline` (just the contour); `stripes` (parallel lines `stripe_mm` apart).
+- `ends`: `round`, `flat` or `taper`. `width_noise` lets the width swell and
+  narrow along a ribbon over `width_wavelength_mm`.
+- `lines`: what happens to the lines that did not become ribbons. `none`
+  hides them, `around` keeps them but stops them `gap_mm / 2` short of any
+  ribbon, `under` draws them all beneath the ribbons.
+- `share` is the fraction of lines that may become ribbons, `order` picks
+  which claim space first (`longest` or `random`).
+- Colour: a ribbon takes its line's colour from the colour driver; segmented
+  blocks step through the palette.
+- Hand-drawn: wobble and tremor move both edges independently, so the bands
+  look painted. Outlines and stripes are lines and get every hand-drawn effect.
+- Mono SVG: a pen cannot fill, so each ribbon is drawn as its outline plus pen
+  lines along the band, `plot_fill_mm` apart, running on into round caps.
+- MP4: ribbons grow with their lines, then ride the drift. Their layout is
+  made once on the traced lines and rebuilt on the moving lines every frame.
+  The water drift keeps the spacing of the thin lines, not of the ribbons, so
+  wide ribbons can touch or cross later in a long drift.
+
 ## Pipeline
 
-`params → field → seeding → tracing → (phase 2 modifiers) → style → Scene → renderers`
+`params → field → seeding → tracing → modifiers (ribbons) → style → Scene → renderers`
 
 | Module | What it does |
 | --- | --- |
@@ -123,6 +169,7 @@ in the preset's `animation` section (and the Animation panel of the editor):
 | `render/svg.py` | Mono SVG in mm, path simplification and plotter ordering |
 | `animate.py` | MP4: grow lines from their seeds, re-integrate them in a drifting field, render frames in parallel, encode with ffmpeg |
 | `water.py` | Water-surface drift: lines as coupled, damped elastic strings with even spacing, fuzz and gap filling |
+| `modifiers/` | Phase 2 stack. A modifier makes a layout once on the traced lines (in arc length along each line), then builds geometry on any version of those lines, so stills and the animation share it. `ribbons.py` is the first one |
 | `export.py` | Shared export for CLI and UI, writes the parameters next to the file |
 | `ui/` | Dear PyGui editor: `schema.py` maps controls to parameters, `worker.py` keeps only the newest redraw, `preview.py` fits the sheet and renders 100% details |
 
@@ -138,6 +185,7 @@ See `presets/*.json`. The main knobs:
   `split_complementary`, `triadic`, `tetradic`), `driver`, `lightness`, `chroma`
 - `hand.*`: all 0 gives clean lines; `wobble_mm`, `tremor_mm`, `passes`,
   `pass_spread_mm`, `end_jitter_mm`, `gap_rate_per_m`
+- `ribbons.*`: see Ribbons above
 
 ## Tests
 
@@ -152,5 +200,6 @@ pytest
 3. Colour: palette import, ICC profile embedding for print
 4. Print extras: crop marks, soft proofing
 5. Plotter: per-colour layers
-6. Animation: growing lines, then a drifting field, MP4 export (this version)
-7. Phase 2: geometric modifiers
+6. Animation: growing lines, then a drifting field, MP4 export
+7. Phase 2: geometric modifiers. Ribbons first (this version); next shapes
+   along lines, crossings and hatching, cells, packing, quantise

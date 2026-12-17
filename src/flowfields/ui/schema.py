@@ -8,6 +8,7 @@ from dataclasses import dataclass, fields, is_dataclass
 from typing import Any
 
 from ..color import HARMONIES
+from ..modifiers import ribbons as rb
 from ..params import Params
 
 SEEDING_MODES = ["streamline", "poisson", "random", "grid"]
@@ -112,6 +113,30 @@ SECTIONS: list[tuple[str, list[Control]]] = [
         F("hand.gap_rate_per_m", "pen lifts per m", 0, 50, "%.1f"),
         F("hand.gap_length_mm", "pen lift length mm", 0.2, 10, "%.1f"),
         Control("hand.seed", "hand seed", "seed"),
+    ]),
+    ("Ribbons (phase 2)", [
+        Control("ribbons.enabled", "ribbons on", "bool", tip="Turn lines into bands of varying width."),
+        Control("ribbons.style", "style", "choice", choices=rb.STYLES,
+                tip="solid bands, segmented blocks of colour, outline only, or stripes of parallel lines."),
+        F("ribbons.width_min_mm", "width from mm", 0.2, 40, "%.1f"),
+        F("ribbons.width_max_mm", "width to mm", 0.2, 60, "%.1f"),
+        F("ribbons.size_bias", "size bias", 0.2, 6, "%.1f", tip="Above 1: more narrow ribbons than wide ones."),
+        F("ribbons.gap_mm", "gap mm", 0, 20, "%.1f", tip="Free space between ribbons."),
+        F("ribbons.share", "share of lines", 0, 1, "%.2f", tip="Fraction of lines that may become ribbons."),
+        Control("ribbons.order", "first claim", "choice", choices=rb.ORDERS,
+                tip="longest: long lines take the space first. random: any order."),
+        F("ribbons.min_length_mm", "min length mm", 0, 300, "%.0f"),
+        Control("ribbons.ends", "ends", "choice", choices=rb.ENDS),
+        F("ribbons.width_noise", "width variation", 0, 1, "%.2f", tip="Width swells and narrows along the ribbon."),
+        F("ribbons.width_wavelength_mm", "variation wavelength mm", 5, 400, "%.0f"),
+        F("ribbons.segment_mm", "segment length mm", 1, 200, "%.0f", tip="segmented: mean block length."),
+        F("ribbons.segment_gap_mm", "segment gap mm", 0, 10, "%.1f"),
+        F("ribbons.stripe_mm", "stripe spacing mm", 0.1, 10, "%.2f", tip="stripes: distance of the parallel lines."),
+        Control("ribbons.lines", "other lines", "choice", choices=rb.LINES,
+                tip="none: ribbons only. around: lines stop short of ribbons. under: lines run beneath them."),
+        F("ribbons.plot_fill_mm", "plotter fill mm", 0.1, 5, "%.2f",
+          tip="Mono SVG: spacing of the pen lines that fill a ribbon."),
+        Control("ribbons.seed", "ribbon seed", "seed"),
     ]),
     ("Animation (MP4)", [
         I("animation.width_px", "width px", 320, 3840),

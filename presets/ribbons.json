@@ -1,0 +1,90 @@
+{
+  "canvas": {
+    "width_mm": 420.0,
+    "height_mm": 594.0,
+    "margin_mm": 20.0,
+    "background": "#f2ebdc"
+  },
+  "field": {
+    "seed": 11,
+    "noise_scale_mm": 320,
+    "octaves": 2,
+    "lacunarity": 2.0,
+    "gain": 0.5,
+    "angle_range": 0.45,
+    "rotation_deg": 0.0,
+    "warp_strength_mm": 30,
+    "warp_scale_mm": 250.0,
+    "curl": false,
+    "z": 0.0,
+    "resolution_mm": 1.0
+  },
+  "seeding": {
+    "mode": "streamline",
+    "count": 4000,
+    "poisson_radius_mm": 6.0,
+    "seed": 2
+  },
+  "tracing": {
+    "step_mm": 0.5,
+    "separation_mm": 2.5,
+    "test_ratio": 0.5,
+    "max_length_mm": 900,
+    "min_length_mm": 12.0,
+    "bidirectional": true
+  },
+  "stroke": {
+    "width_mm": 0.35,
+    "opacity": 1.0,
+    "opacity_jitter": 0.0
+  },
+  "color": {
+    "base_hue": 30,
+    "harmony": "tetradic",
+    "count": 6,
+    "lightness": [
+      0.45,
+      0.85
+    ],
+    "chroma": [
+      0.08,
+      0.17
+    ],
+    "hue_spread": 12.0,
+    "driver": "random",
+    "driver_scale_mm": 300.0,
+    "seed": 3
+  },
+  "hand": {
+    "wobble_mm": 0.35,
+    "wobble_wavelength_mm": 40,
+    "tremor_mm": 0.05,
+    "tremor_wavelength_mm": 2.5,
+    "passes": 1,
+    "pass_spread_mm": 0.0,
+    "end_jitter_mm": 0.0,
+    "gap_rate_per_m": 0.0,
+    "gap_length_mm": 1.5,
+    "seed": 4
+  },
+  "ribbons": {
+    "enabled": true,
+    "style": "solid",
+    "width_min_mm": 2.5,
+    "width_max_mm": 18,
+    "size_bias": 1.4,
+    "gap_mm": 1.8,
+    "share": 1.0,
+    "order": "longest",
+    "min_length_mm": 20.0,
+    "ends": "round",
+    "width_noise": 0.0,
+    "width_wavelength_mm": 80.0,
+    "segment_mm": 18.0,
+    "segment_gap_mm": 0.8,
+    "stripe_mm": 1.0,
+    "lines": "none",
+    "plot_fill_mm": 0.5,
+    "seed": 5
+  }
+}
