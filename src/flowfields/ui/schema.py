@@ -173,9 +173,11 @@ SECTIONS: list[tuple[str, list[Control]]] = [
           tip="Mono SVG: spacing of the pen lines that fill a solid shape."),
         Control("shapes.seed", "shape seed", "seed"),
     ]),
-    ("Voronoi cells (phase 2)", [
+    ("Cells: Voronoi, Delaunay (phase 2)", [
         Control("cells.enabled", "cells on", "bool",
                 tip="Split the sheet into Voronoi cells around seed points on the lines."),
+        Control("cells.kind", "kind", "choice", choices=ce.KINDS,
+                tip="voronoi: a cell around each seed. delaunay: triangles between neighbouring seeds."),
         Control("cells.style", "style", "choice", choices=ce.STYLES + ("mix",),
                 tip="solid, outline, concentric rings, hatched along the flow, or mix: a random style per cell."),
         F("cells.size_min_mm", "size from mm", 1, 60, "%.1f", tip="Distance between neighbouring seeds."),

@@ -169,6 +169,13 @@ ribbons take the space first and the narrower ones flow around them, without
 overlaps. Turn it on with `ribbons.enabled` (preset section `ribbons`, editor
 panel "Ribbons (phase 2)").
 
+- `kind`: `voronoi` (a cell around each seed) or `delaunay` (a triangle
+  between every three neighbouring seeds, the dual of the Voronoi cells).
+  For triangles, fixed seeds along the margins carry the mesh out to them,
+  and triangles with an edge longer than 2.5 × `size_max_mm` are left out.
+  A triangle takes its colour and growth from its first line seed, and its
+  style, colour and open or drawn from its three seeds together, so it
+  keeps them while the seeds move.
 - `style`: `solid` bands; `segmented` bands cut into blocks of about
   `segment_mm`, each in its own palette colour, `segment_gap_mm` apart;
   `outline` (just the contour); `stripes` (parallel lines `stripe_mm` apart).
@@ -245,21 +252,25 @@ claim the space first and smaller ones fill the gaps. Turn it on with
   the lines, not of the shapes, so big shapes can touch or overlap later in a
   long drift.
 
-## Voronoi cells (phase 2)
+## Cells: Voronoi and Delaunay (phase 2)
 
 ```bash
 flowfields render presets/cells.json -o out/cells.png --dpi 100
 flowfields render presets/cells_sketch_dark.json -o out/plot.svg
+flowfields render presets/cells_triangles.json -o out/triangles.png --dpi 100
 ```
 
 | `cells` | `cells_sketch_dark` |
 | --- | --- |
 | ![cells](docs/samples/cells.jpg) | ![cells sketch dark](docs/samples/cells_sketch_dark.jpg) |
+| `cells_triangles` | `cells_triangles_dark` |
+| ![triangles](docs/samples/cells_triangles.jpg) | ![triangles dark](docs/samples/cells_triangles_dark.jpg) |
 
 Details at 360 dpi, 100% (lines cut at the cell gaps; hand-drawn rings and hatching):
 
 ![cells detail](docs/samples/cells_crop_360dpi.jpg)
 ![cells sketch detail](docs/samples/cells_sketch_dark_crop_360dpi.jpg)
+![triangles detail](docs/samples/cells_triangles_crop_360dpi.jpg)
 
 The third geometric modifier splits the sheet into Voronoi cells around seed
 points that lie on the flowfield lines. Seeds are picked by dart throwing:
@@ -268,9 +279,16 @@ where it stays about one cell size away from the seeds before it. With
 `size_by: noise` the cell size changes smoothly across the sheet, so regions
 of big and of small cells form. Cells are clipped to the margins, shrunk by
 half of `gap_mm` on every side, and rounded by `round_mm`. Turn it on with
-`cells.enabled` (preset section `cells`, editor panel "Voronoi cells
-(phase 2)").
+`cells.enabled` (preset section `cells`, editor panel "Cells: Voronoi,
+Delaunay (phase 2)").
 
+- `kind`: `voronoi` (a cell around each seed) or `delaunay` (a triangle
+  between every three neighbouring seeds, the dual of the Voronoi cells).
+  For triangles, fixed seeds along the margins carry the mesh out to them,
+  and triangles with an edge longer than 2.5 × `size_max_mm` are left out.
+  A triangle takes its colour and growth from its first line seed, and its
+  style, colour and open or drawn from its three seeds together, so it
+  keeps them while the seeds move.
 - `style`: `solid`, `outline`, `concentric` (nested outlines `ring_mm`
   apart), `hatch` (lines `hatch_mm` apart at `hatch_deg` to the flow at the
   seed), or `mix` (a random style per cell).
@@ -308,7 +326,7 @@ half of `gap_mm` on every side, and rounded by `round_mm`. Turn it on with
 | `render/svg.py` | Mono SVG in mm, path simplification and plotter ordering |
 | `animate.py` | MP4: grow lines from their seeds, re-integrate them in a drifting field, render frames in parallel, encode with ffmpeg |
 | `water.py` | Water-surface drift: lines as coupled, damped elastic strings with even spacing, fuzz and gap filling |
-| `modifiers/` | Phase 2 stack. A modifier makes a layout once on the traced lines (in arc length along each line), then builds geometry on any version of those lines, so stills and the animation share it. `cells.py` (Voronoi cells, drawn below the rest), `ribbons.py`, then `shapes.py`, which keeps clear of the ribbons |
+| `modifiers/` | Phase 2 stack. A modifier makes a layout once on the traced lines (in arc length along each line), then builds geometry on any version of those lines, so stills and the animation share it. `cells.py` (Voronoi cells or Delaunay triangles, drawn below the rest), `ribbons.py`, then `shapes.py`, which keeps clear of the ribbons |
 | `export.py` | Shared export for CLI and UI, writes the parameters next to the file |
 | `ui/` | Dear PyGui editor: `schema.py` maps controls to parameters, `worker.py` keeps only the newest redraw, `preview.py` fits the sheet and renders 100% details |
 
@@ -326,7 +344,7 @@ See `presets/*.json`. The main knobs:
   `pass_spread_mm`, `end_jitter_mm`, `gap_rate_per_m`
 - `ribbons.*`: see Ribbons above
 - `shapes.*`: see Shapes above
-- `cells.*`: see Voronoi cells above
+- `cells.*`: see Cells above
 
 ## Tests
 
@@ -343,4 +361,4 @@ pytest
 5. Plotter: per-colour layers
 6. Animation: growing lines, then a drifting field, MP4 export
 7. Phase 2: geometric modifiers. Ribbons, shapes along lines with packing,
-   Voronoi cells (this version); next crossings and hatching, quantise
+   Voronoi cells and Delaunay triangles (this version); next crossings and hatching, quantise
