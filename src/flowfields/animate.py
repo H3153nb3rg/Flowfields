@@ -193,17 +193,17 @@ def frame_geometry(pl: Plan, t: float) -> tuple[list[np.ndarray], np.ndarray, Sh
     pts, offsets = _integrate(pl.seeds, pl.n_back, pl.n_fwd, fld.vx, fld.vy, fld.res_mm, vp.tracing.step_mm)
     lines = [pts[offsets[i]:offsets[i + 1]] for i in range(len(offsets) - 1)]
     if pl.layouts is not None:
-        return _modified(pl, lines, np.arange(len(lines)))
+        return _modified(pl, lines, np.arange(len(lines)), vp.field.z)
     drawn, src = handdrawn.apply(lines, vp.hand, keys=np.arange(len(lines)),
                                  nominal_len=(pl.n_back + pl.n_fwd) * vp.tracing.step_mm)
     return drawn, src, None
 
 
-def _modified(pl: Plan, lines: list[np.ndarray], keys: np.ndarray):
-    """Rebuild the modifier layouts on moved lines and hand-draw the result."""
+def _modified(pl: Plan, lines: list[np.ndarray], keys: np.ndarray, z: float | None = None):
+    """Rebuild the modifier layouts on moved lines (noise at z) and hand-draw the result."""
     n = len(pl.pal_idx)
     pal_idx = np.where(keys < n, pl.pal_idx[np.minimum(keys, max(n - 1, 0))], 0) if n else np.zeros(len(keys), int)
-    st = style_geometry(pl.params, modifiers.realize(pl.layouts, lines, keys), pl.pal, pal_idx)
+    st = style_geometry(pl.params, modifiers.realize(pl.layouts, lines, keys, z), pl.pal, pal_idx)
     return st.lines, st.src, Shapes(st.bands, st.band_colors, st.band_src, st.above)
 
 
@@ -318,7 +318,7 @@ def jobs(pl: Plan):
             if sim is None:
                 from .water import WaterSim
                 sim = WaterSim(pl, 1.0 / a.fps)
-            yield ("lines", *sim.frame(t))
+            yield ("lines", *sim.frame(t), drift_z(pl, t))
         else:
             yield ("t", t)
 
@@ -327,9 +327,9 @@ def draw_job(pl: Plan, job) -> np.ndarray:
     if job[0] == "t":
         lines, src, shapes = frame_geometry(pl, job[1])
         return draw(pl, lines, src, pl.colors, pl.opacity, shapes)
-    _, lines, keys, nominal, colors, opacity = job
+    _, lines, keys, nominal, colors, opacity, z = job
     if pl.layouts is not None:
-        drawn, src, shapes = _modified(pl, lines, keys)
+        drawn, src, shapes = _modified(pl, lines, keys, z)
         return draw(pl, drawn, src, colors, opacity, shapes)
     drawn, src = handdrawn.apply(lines, pl.params.hand, keys=keys, nominal_len=nominal)
     return draw(pl, drawn, src, colors, opacity)

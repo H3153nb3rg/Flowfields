@@ -18,6 +18,9 @@ shapes, crossings as ``shapes.Shape``s, ribbons as ``Band``s, drawn in
 stack order (cells, crossings, ribbons, shapes) between the lines. Cells can put the plain lines
 on top of every band (their layout's ``over``).
 
+A modifier with a ``transform(layout, lines, keys)`` (quantise) changes the
+lines themselves before the ones after it lay out or realize.
+
 To add a modifier: write a module with ``enabled``, ``layout`` and
 ``realize``, a parameter section in params.py, controls in ui/schema.py, and
 list it in ``MODIFIERS`` below."""
@@ -63,10 +66,11 @@ class Geometry:
 
 
 def _modules():
-    from . import cells, crossings, ribbons, shapes
+    from . import cells, crossings, quantise, ribbons, shapes
 
-    # Cells first: they sit below everything. Crossings next, below ribbons and shapes.
-    return [cells, crossings, ribbons, shapes]
+    # Quantise first: it changes the lines the others work on. Cells sit below
+    # everything, crossings next, below ribbons and shapes.
+    return [quantise, cells, crossings, ribbons, shapes]
 
 
 def enabled(p) -> list:
@@ -77,7 +81,10 @@ def layout(p, lines: list[np.ndarray]) -> list:
     """Layouts of every active modifier, in stack order."""
     out: list = []
     for m in enabled(p):
-        out.append((m, m.layout(p, lines, list(out))))  # later modifiers see the earlier layouts
+        lay = m.layout(p, lines, list(out))  # later modifiers see the earlier layouts
+        out.append((m, lay))
+        if hasattr(m, "transform"):  # quantise: the later ones work on the changed lines
+            lines = m.transform(lay, lines, np.arange(len(lines)))
     return out
 
 
@@ -86,13 +93,21 @@ def plain(lines: list[np.ndarray]) -> Geometry:
     return Geometry(lines=lines, s=[arc(l) for l in lines], ref=np.arange(n), key=None, nominal=None)
 
 
-def realize(layouts: list, lines: list[np.ndarray], keys: np.ndarray | None = None) -> Geometry:
+def realize(layouts: list, lines: list[np.ndarray], keys: np.ndarray | None = None,
+            z: float | None = None) -> Geometry:
     """Build the geometry of every layout on ``lines``. ``keys`` names the
-    traced line each one comes from (default: its position)."""
+    traced line each one comes from (default: its position). ``z`` is the
+    noise z of these lines in the animation (None: as traced)."""
     if not layouts:
         return plain(lines)
     keys = np.arange(len(lines)) if keys is None else np.asarray(keys)
+    for mod, lay in layouts:
+        if hasattr(mod, "transform"):
+            lines = mod.transform(lay, lines, keys)
     arcs = [arc(l) for l in lines]
+    for mod, lay in layouts:
+        if hasattr(mod, "prepare"):  # crossings: find this frame's crossings before keep() is asked
+            mod.prepare(lay, lines, arcs, keys, z)
 
     out_l: list[np.ndarray] = []
     out_s: list[np.ndarray] = []
