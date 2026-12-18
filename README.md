@@ -366,12 +366,17 @@ across the main lines. Turn it on with `crossings.enabled` (preset section
 - Crossings sit above cells and below ribbons and shapes, which ignore them.
 - Mono SVG: hatching is pen lines already; solid patches and marks are
   filled with pen lines `plot_fill_mm` apart.
-- MP4: every crossing rides its main line, and each cross line piece is
-  bent so its ends stay on the moving crossings, so the net grows in with
-  the main lines (pieces grow out of the earlier line) and then sways with
-  the water. Patches are rebuilt from the moving lines every frame. A frame
-  of the `crossings` preset takes a few seconds per core, so a 30 s video
-  renders in about 20 minutes on 4 cores.
+- MP4: the crossings are found again in every frame. While the lines
+  grow, each cross line piece grows out of the crossing on the earlier main
+  line. While the field drifts, the cross lines are integrated again from
+  their seeds in the drifting second field (like the main lines in the
+  `follow` drift), so the net keeps meeting the moving lines. Which
+  crossings get a mark and which patches a fill comes from a hash of the
+  lines' identities, and checker patches keep the tone they had at the
+  start, so the pattern stays put. Near line ends, where an end moves across
+  a cross line, a few marks and patches come and go. A frame of the
+  `crossings` preset takes a few seconds per core, so a 30 s video renders
+  in about 25 minutes on 4 cores.
 
 ## Composed fields: vortices, attractors, repellers
 
@@ -433,9 +438,52 @@ Features work with everything else: modifiers build on the bent lines,
 crossings turn the vortices with the noise, and in the MP4 the features stay
 where they are while the noise drifts around them.
 
+## Quantise: set angles (phase 2)
+
+```bash
+flowfields render presets/quantise.json -o out/quantise.png --dpi 100
+flowfields render presets/quantise_ribbons_dark.json -o out/hex.png --dpi 100
+flowfields render presets/crossings_circuit.json -o out/plot.svg
+```
+
+| `quantise` | `quantise_ribbons_dark` | `crossings_circuit` |
+| --- | --- | --- |
+| ![quantise](docs/samples/quantise.jpg) | ![quantise ribbons dark](docs/samples/quantise_ribbons_dark.jpg) | ![crossings circuit](docs/samples/crossings_circuit.jpg) |
+
+Details at 360 dpi, 100%:
+
+![quantise detail](docs/samples/quantise_crop_360dpi.jpg)
+![quantise ribbons detail](docs/samples/quantise_ribbons_dark_crop_360dpi.jpg)
+![crossings circuit detail](docs/samples/crossings_circuit_crop_360dpi.jpg)
+
+The last geometric modifier snaps the lines to a few set directions, for a
+more architectural look. Turn it on with `quantise.enabled` (preset section
+`quantise`, editor panel "Quantise: set angles (phase 2)").
+
+- `angle_deg`: directions are multiples of it, 45 gives eight, 60 six
+  (hexagonal), 90 four. `offset_deg` turns the whole set.
+- `style`: `snap` follows the line in steps of `segment_mm` and moves along
+  the nearest allowed direction, so it makes long straight runs with a
+  corner where the flow turns into the next direction; `stairs` reaches the
+  line exactly at every step with two moves along the directions on either
+  side, so it becomes a staircase that never drifts off the flow.
+- `segment_mm`: longer steps give longer runs and fewer corners.
+  `corner_mm` rounds the corners (0: sharp). `share` of the lines is
+  snapped, the rest keep their curves.
+- Quantise runs first in the stack and changes the lines themselves, so
+  cells, crossings, ribbons and shapes are laid out on the snapped lines;
+  crossings snap their cross lines too (`crossings_circuit`). Ribbons fold
+  at sharp corners and are cut there, so `corner_mm` of a few mm keeps
+  them long (`quantise_ribbons_dark`).
+- Snapped lines are still evenly spaced where the flow is straight, but at
+  the corners neighbouring lines can run together or cross.
+- MP4: the moving lines are snapped again in every frame, so corners jump
+  from one place to the next as the flow turns, a ticking, mechanical motion
+  rather than a smooth one.
+
 ## Pipeline
 
-`params → field → seeding → tracing → modifiers (cells, crossings, ribbons, shapes) → style → Scene → renderers`
+`params → field → seeding → tracing → modifiers (quantise, cells, crossings, ribbons, shapes) → style → Scene → renderers`
 
 | Module | What it does |
 | --- | --- |
@@ -449,7 +497,7 @@ where they are while the noise drifts around them.
 | `render/svg.py` | Mono SVG in mm, path simplification and plotter ordering |
 | `animate.py` | MP4: grow lines from their seeds, re-integrate them in a drifting field, render frames in parallel, encode with ffmpeg |
 | `water.py` | Water-surface drift: lines as coupled, damped elastic strings with even spacing, fuzz and gap filling |
-| `modifiers/` | Phase 2 stack. A modifier makes a layout once on the traced lines (in arc length along each line), then builds geometry on any version of those lines, so stills and the animation share it. `cells.py` (Voronoi cells or Delaunay triangles, drawn below the rest), `crossings.py` (a second field's lines, marks and hatching), `ribbons.py`, then `shapes.py`, which keeps clear of the ribbons |
+| `modifiers/` | Phase 2 stack. `quantise.py` first snaps the lines to set angles. A modifier makes a layout once on the traced lines (in arc length along each line), then builds geometry on any version of those lines, so stills and the animation share it. `cells.py` (Voronoi cells or Delaunay triangles, drawn below the rest), `crossings.py` (a second field's lines, marks and hatching), `ribbons.py`, then `shapes.py`, which keeps clear of the ribbons |
 | `export.py` | Shared export for CLI and UI, writes the parameters next to the file |
 | `ui/` | Dear PyGui editor: `schema.py` maps controls to parameters, `features.py` places and moves features by mouse, `worker.py` keeps only the newest redraw, `preview.py` fits the sheet and renders 100% details |
 
@@ -472,6 +520,7 @@ See `presets/*.json`. The main knobs:
 - `shapes.*`: see Shapes above
 - `cells.*`: see Cells above
 - `crossings.*`: see Crossings above
+- `quantise.*`: see Quantise above
 
 ## Tests
 

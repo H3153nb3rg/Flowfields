@@ -73,41 +73,54 @@ def test_intersections_match_brute_force():
         assert np.hypot(np.interp(s[j], sm, m[:, 0]) - x[j], np.interp(s[j], sm, m[:, 1]) - y[j]) < 1e-6
 
 
+def frame_of(p, lines=None, z=None):
+    lines = trace_lines(p) if lines is None else lines
+    lay = cr.layout(p, lines)
+    cr.prepare(lay, lines, [arc(l) for l in lines], np.arange(len(lines)), z)
+    return lay, lay.frame, lines
+
+
 def test_cross_lines_meet_the_main_lines_at_the_turn():
     p = small()
-    lines = trace_lines(p)
-    lay = cr.layout(p, lines)
-    assert len(lay.main) > 100 and lay.rungs
+    lay, fr, lines = frame_of(p)
+    assert len(fr.pos) > 100
     # Same noise turned by 90 degrees: crossings at right angles.
-    dirs = []
-    for j in range(0, len(lay.main), 7):
-        if j + 1 < len(lay.main) and lay.cross[j + 1] == lay.cross[j] and j in lay.rungs:
-            d = lay.rungs[j][1] - lay.rungs[j][0]
-            dirs.append(abs(np.cos(np.arctan2(d[1], d[0]) - lay.ang[j])))
-    assert np.median(dirs) < 0.1
+    cosines = []
+    for j in range(0, len(fr.pos), 7):
+        c = fr.crs[fr.cross[j]]
+        d = np.gradient(c, axis=0)[np.argmin(np.abs(fr.cr_s[fr.cross[j]] - fr.t[j]))]
+        ang = cr.frame(lines[fr.pos[j]], arc(lines[fr.pos[j]]), fr.s[j])[1]
+        cosines.append(abs(np.cos(np.arctan2(d[1], d[0]) - ang)))
+    assert np.median(cosines) < 0.1
 
 
-def test_rungs_and_patches_ride_the_main_lines():
-    p = small(fill="solid", fill_share=1.0, fill_pattern="random", fill_inset_mm=0.0, lines="through")
+def test_the_net_follows_moved_lines_and_keeps_its_choices():
+    p = small(fill="solid", fill_share=0.5, marks="circle", mark_share=0.3, lines="through")
     lines = trace_lines(p)
     layouts = modifiers.layout(p, lines)
-    # Bend the lines: every point moves by a smooth field.
-    bend = lambda q: q + np.column_stack([2 * np.sin(q[:, 1] / 15), 1.5 * np.cos(q[:, 0] / 20)])
+    lay = layouts[0][1]
+    g0 = modifiers.realize(layouts, lines)
+    marks0 = {b.key for b in g0.bands if b.key >= cr.KEY_BASE + cr.K_MARK * (1 << 48)}
+    fills0 = {b.key // 256 for b in g0.bands if cr.KEY_BASE + (1 << 48) <= b.key < cr.KEY_BASE + (2 << 48)}
+    # Move the lines a little: the crossings are found again on the moved lines.
+    bend = lambda q: q + np.column_stack([0.4 * np.sin(q[:, 1] / 15), 0.3 * np.cos(q[:, 0] / 20)])
     moved = [bend(l) for l in lines]
     g = modifiers.realize(layouts, moved)
-    lay = layouts[0][1]
-    rungs = [b for b in g.bands if b.key < cr.KEY_BASE + (1 << 48) and b.key >= cr.KEY_BASE and b.key % 256 == 0]
+    pts = np.vstack(moved)
+    rungs = [b for b in g.bands if cr.KEY_BASE <= b.key < cr.KEY_BASE + (1 << 48) and b.ends == 0]
     assert len(rungs) > 50
-    # A crossing stays at its arc position on its moved main line.
-    now = np.array([[np.interp(s, arc(moved[m]), moved[m][:, k]) for k in (0, 1)] for m, s in zip(lay.main, lay.s)])
-    assert np.median(np.hypot(*(now - bend(lay.p0)).T)) < 0.5  # arc length stretches a little
-    for b in rungs[::5]:
-        # Each end of a rung sits on a moved crossing.
+    for b in rungs[::7]:  # every piece runs from one moved main line to another
         for end in (b.ring[0], b.ring[-1]):
-            assert np.hypot(*(now - end).T).min() < 1e-6
-    fills = [b for b in g.bands if cr.KEY_BASE + (1 << 48) <= b.key < cr.KEY_BASE + (2 << 48)]
-    assert len(fills) > 30
-    assert all(b.fill for b in fills)
+            assert np.hypot(*(pts - end).T).min() < 0.26  # on a segment, at most half a step from a point
+    marks = {b.key for b in g.bands if b.key >= cr.KEY_BASE + cr.K_MARK * (1 << 48)}
+    fills = {b.key // 256 for b in g.bands if cr.KEY_BASE + (1 << 48) <= b.key < cr.KEY_BASE + (2 << 48)}
+    assert len(marks & marks0) > 0.8 * len(marks0)  # mostly the same crossings stay marked
+    assert len(fills & fills0) > 0.8 * len(fills0)  # and the same patches filled
+    # While the field drifts, the cross lines are integrated again in the drifting second field.
+    at0 = cr.cross_lines(lay, lay.field.z)
+    later = cr.cross_lines(lay, lay.field.z + 0.3)
+    assert at0 is lay.cross0 and len(later) == len(at0)
+    assert max(np.abs(a[-1] - b[-1]).max() for a, b in zip(at0, later)) > 1.0
 
 
 def test_marks_keep_apart_and_lines_break_around_them():
@@ -168,7 +181,7 @@ def test_hand_drawn_cross_lines_join_up():
     p.hand.wobble_mm, p.hand.tremor_mm, p.hand.passes, p.hand.end_jitter_mm = 0.4, 0.05, 1, 0.0
     lines = trace_lines(p)
     g = modifiers.realize(modifiers.layout(p, lines), lines)
-    rungs = [b for b in g.bands if cr.KEY_BASE <= b.key < cr.KEY_BASE + (1 << 48)]
+    rungs = [b for b in g.bands if cr.KEY_BASE <= b.key < cr.KEY_BASE + (1 << 48) and b.ends == 0]
     drawn = displace_bands(rungs, p.hand)
     assert len(drawn) == len(rungs)
     # Pieces of one cross line meet where they met before, wobble and all.

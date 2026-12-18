@@ -197,6 +197,21 @@ class Cells:
 
 
 @dataclass
+class Quantise:
+    """Phase 2: lines snapped to a few set directions, for an architectural look.
+    Runs first, so the other modifiers work on the snapped lines."""
+
+    enabled: bool = False
+    angle_deg: float = 45.0  # directions are multiples of this: 45 (eight), 60 (six), 90 (four)
+    offset_deg: float = 0.0  # turns the set of directions
+    style: str = "snap"  # snap: nearest direction, long runs | stairs: two directions, stays on the line
+    segment_mm: float = 6.0  # step along the line: longer gives longer straight runs
+    corner_mm: float = 0.0  # corner radius (0: sharp)
+    share: float = 1.0  # fraction of lines snapped
+    seed: int = 9
+
+
+@dataclass
 class Crossings:
     """Phase 2: lines from a second flowfield across the main lines, with
     marks at the crossings and hatching or fills between them."""
@@ -268,6 +283,7 @@ class Params:
     shapes: Shapes = dc_field(default_factory=Shapes)
     cells: Cells = dc_field(default_factory=Cells)
     crossings: Crossings = dc_field(default_factory=Crossings)
+    quantise: Quantise = dc_field(default_factory=Quantise)
     animation: Animation = dc_field(default_factory=Animation)
 
     def to_dict(self) -> dict[str, Any]:
