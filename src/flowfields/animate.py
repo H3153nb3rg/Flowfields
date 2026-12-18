@@ -41,7 +41,7 @@ import numpy as np
 import skia
 from numba import njit
 
-from . import color, handdrawn, image, modifiers
+from . import color, handdrawn, image, modifiers, texture
 from .field import build_field, sample
 from .modifiers import band_ring, is_closed, reveal_band
 from .params import Params
@@ -330,9 +330,9 @@ def draw_job(pl: Plan, job) -> np.ndarray:
     _, lines, keys, nominal, colors, opacity, z = job
     if pl.layouts is not None:
         drawn, src, shapes = _modified(pl, lines, keys, z)
-        return draw(pl, drawn, src, colors, opacity, shapes)
+        return draw(pl, drawn, src, colors, opacity, shapes, keys)
     drawn, src = handdrawn.apply(lines, pl.params.hand, keys=keys, nominal_len=nominal)
-    return draw(pl, drawn, src, colors, opacity)
+    return draw(pl, drawn, src, colors, opacity, keys=keys)
 
 
 def render_frame(pl: Plan, t: float) -> np.ndarray:
@@ -347,9 +347,14 @@ def render_frame(pl: Plan, t: float) -> np.ndarray:
     return draw_job(pl, ("t", t))
 
 
-def draw(pl: Plan, lines, src, colors, opacity, shapes: Shapes | None = None) -> np.ndarray:
+def draw(pl: Plan, lines, src, colors, opacity, shapes: Shapes | None = None,
+         keys: np.ndarray | None = None) -> np.ndarray:
     """Draw polylines; ``colors`` and ``opacity`` are looked up by ``src``.
-    Bands (``shapes``) go between lines[:above] and lines[above:]."""
+    Bands (``shapes``) go between lines[:above] and lines[above:]. ``keys``
+    (by ``src``) keeps each line's ink pressure the same from frame to frame."""
+    tex = texture.from_params(pl.params)
+    if tex is not None:
+        return _draw_textured(pl, tex, lines, src, colors, opacity, shapes, keys)
     a = pl.params.animation
     c = pl.params.canvas
     ss = max(1, a.supersample)
@@ -394,6 +399,56 @@ def draw(pl: Plan, lines, src, colors, opacity, shapes: Shapes | None = None) ->
     arr = np.empty((h, w, 4), dtype=np.uint8)
     surface.readPixels(info, arr)
     rgb = arr[:, :, :3]
+    if ss > 1:
+        rgb = rgb.reshape(a.height_px, ss, a.width_px, ss, 3).mean(axis=(1, 3)).round().astype(np.uint8)
+    return np.ascontiguousarray(rgb)
+
+
+def _draw_textured(pl: Plan, tex, lines, src, colors, opacity, shapes, keys) -> np.ndarray:
+    """``draw`` with paper and ink, through the same code as a print."""
+    from .render import raster
+    from .scene import Scene
+
+    a = pl.params.animation
+    c = pl.params.canvas
+    ss = max(1, a.supersample)
+    w, h = a.width_px * ss, a.height_px * ss
+    k, ox, oy = frame_transform(pl)
+    src = np.asarray(src, dtype=np.int64)
+    bands = shapes.bands if shapes is not None else []
+    bsrc = shapes.src if shapes is not None else np.zeros(0, np.int64)
+    sc = Scene(c.width_mm, c.height_mm, color.hex_to_rgb(c.background), list(lines),
+               colors[src] if len(src) else np.zeros((0, 3)), opacity[src] if len(src) else np.zeros(0),
+               pl.params.stroke.width_mm, bands=bands,
+               band_colors=shapes.colors if shapes is not None else np.zeros((0, 3)),
+               band_opacity=opacity[bsrc] if len(bsrc) else np.zeros(0),
+               above=None if shapes is None else shapes.above, texture=tex,
+               lanes=texture.line_lanes(src, keys))
+    line_paths, band_paths, inked = raster.stroke_paths(sc, k, (-ox, -oy))
+    post = tex.post
+    info = skia.ImageInfo.Make(w, h, skia.ColorType.kRGBA_F16Norm_ColorType if post else skia.ColorType.kRGBA_8888_ColorType,
+                               skia.AlphaType.kPremul_AlphaType)
+    surface = skia.Surface.MakeRaster(info)
+    canvas = surface.getCanvas()
+    canvas.clear(skia.Color4f(0, 0, 0, 0) if post else skia.Color4f(*sc.background, 1.0))
+    m = c.margin_mm
+    canvas.clipRect(skia.Rect.MakeLTRB(ox + m * k, oy + m * k, ox + (c.width_mm - m) * k, oy + (c.height_mm - m) * k),
+                    doAntiAlias=True)
+    above = len(lines) if sc.above is None else sc.above
+    n = len(lines)
+    raster.draw_scene(canvas, sc, k, line_paths, band_paths, inked, range(min(above, n)), range(len(bands)),
+                      range(min(above, n), n))
+    if post:
+        arr = np.empty((h, w, 4), dtype=np.float16)
+        surface.readPixels(info, arr)
+        layer = arr.astype(np.float32)
+        blurred, rim = raster.blurs(layer, tex, k)
+        rgb = texture.finish(tex, layer, sc.background, -ox / k, -oy / k, k, blurred, rim)
+        rgb = np.clip(rgb * 255 + 0.5, 0, 255).astype(np.uint8)
+    else:
+        arr = np.empty((h, w, 4), dtype=np.uint8)
+        surface.readPixels(info, arr)
+        rgb = arr[:, :, :3]
     if ss > 1:
         rgb = rgb.reshape(a.height_px, ss, a.width_px, ss, 3).mean(axis=(1, 3)).round().astype(np.uint8)
     return np.ascontiguousarray(rgb)

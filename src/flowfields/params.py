@@ -129,6 +129,39 @@ class HandDrawn:
 
 
 @dataclass
+class Ink:
+    """How the ink behaves (PNG, TIFF, preview and video; not the plotter
+    SVG). Only while the hand-drawn look is on."""
+
+    enabled: bool = False
+    pressure: float = 0.4  # width swells and thins along a stroke (share of the line width)
+    pressure_wavelength_mm: float = 20.0
+    pool: float = 0.3  # a stroke starts wider where the pen lands
+    taper_mm: float = 4.0  # ... and thins out over this length where it lifts
+    bleed_mm: float = 0.08  # ink creeps into the paper
+    bleed_rough: float = 0.6  # how unevenly the edges bleed
+    granulation: float = 0.35  # ink thins out on the paper's tooth, a fine speckle
+    edge_pool: float = 0.3  # ink collects at the edges of a filled area as it dries
+    edge_mm: float = 0.5  # ... in a rim about this wide
+    seed: int = 6
+
+
+@dataclass
+class Paper:
+    """Paper texture under the drawing (same outputs as ``Ink``). Only while
+    the hand-drawn look is on."""
+
+    enabled: bool = False
+    grain: float = 0.5  # tone of the paper's tooth
+    grain_mm: float = 0.3  # size of the tooth
+    fibres: float = 0.4  # faint streaks of pulp
+    fibre_length_mm: float = 3.0
+    mottle: float = 0.3  # cloudy unevenness of tone
+    mottle_mm: float = 30.0
+    seed: int = 5
+
+
+@dataclass
 class Ribbons:
     """Phase 2, first geometric modifier: lines become bands of varying width.
     Wider bands claim space first, so they never overlap (after Fidenza)."""
@@ -300,6 +333,8 @@ class Params:
     color: Color = dc_field(default_factory=Color)
     image: ImageMap = dc_field(default_factory=ImageMap)
     hand: HandDrawn = dc_field(default_factory=HandDrawn)
+    ink: Ink = dc_field(default_factory=Ink)
+    paper: Paper = dc_field(default_factory=Paper)
     ribbons: Ribbons = dc_field(default_factory=Ribbons)
     shapes: Shapes = dc_field(default_factory=Shapes)
     cells: Cells = dc_field(default_factory=Cells)

@@ -10,7 +10,7 @@ from dataclasses import astuple, dataclass, field
 
 import numpy as np
 
-from . import color, handdrawn, image, modifiers
+from . import color, handdrawn, image, modifiers, texture
 from .field import build_field
 from .modifiers import Band, Geometry
 from .params import Params
@@ -33,6 +33,8 @@ class Scene:
     band_opacity: np.ndarray = field(default_factory=lambda: np.zeros(0))
     above: int | None = None  # None: all lines below the bands
     plot_fill_mm: float = 0.5  # mono SVG: spacing of the pen lines filling a band
+    texture: "texture.Texture | None" = None  # paper and ink (raster only); None: clean
+    lanes: np.ndarray | None = None  # stable id per drawn line, for ink pressure
 
 
 def build_scene(p: Params) -> Scene:
@@ -43,10 +45,8 @@ def build_scene(p: Params) -> Scene:
 
 def modifier_key(p: Params) -> tuple:
     """Everything the modifier stack depends on besides the traced lines."""
-    return (astuple(p.ribbons), astuple(p.shapes), astuple(p.cells), astuple(p.crossings),
-            astuple(p.color), astuple(p.image), image.key(p), p.stroke.width_mm)  # colour: crossings shift to fixed palette colours
     return (astuple(p.ribbons), astuple(p.shapes), astuple(p.cells), astuple(p.crossings), astuple(p.quantise),
-            astuple(p.color), p.stroke.width_mm)  # colour: crossings shift to fixed palette colours
+            astuple(p.color), astuple(p.image), image.key(p), p.stroke.width_mm)  # colour: crossings shift to fixed palette colours
 
 
 def modify(p: Params, lines: list[np.ndarray], t: dict[str, float] | None = None) -> Geometry:
@@ -182,4 +182,6 @@ def style_scene(p: Params, lines: list[np.ndarray], t: dict[str, float] | None =
         band_opacity=base_op[st.band_src] if len(st.band_src) else np.zeros(0),
         above=st.above,
         plot_fill_mm=p.ribbons.plot_fill_mm,
+        texture=texture.from_params(p),
+        lanes=texture.line_lanes(st.src),
     )

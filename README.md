@@ -144,6 +144,46 @@ in the preset's `animation` section (and the Animation panel of the editor):
 - Encoding: H.264, yuv420p, BT.709, `crf` 18 (about 50 MB for 30 s), plays in
   QuickTime, browsers and Premiere/Resolve.
 
+## Paper and ink
+
+```bash
+flowfields render presets/shapes_ink.json -o out/shapes_ink.png --dpi 360
+```
+
+| Hand-drawn, ink | Shapes, ink | Shapes sketch on black, ink |
+| --- | --- | --- |
+| ![hand drawn ink](docs/samples/hand_drawn_ink.jpg) | ![shapes ink](docs/samples/shapes_ink.jpg) | ![shapes sketch dark ink](docs/samples/shapes_sketch_dark_ink.jpg) |
+
+Details at 360 dpi, 100%:
+
+![shapes ink detail](docs/samples/shapes_ink_crop_360dpi.jpg)
+![shapes sketch dark ink detail](docs/samples/shapes_sketch_dark_ink_crop_360dpi.jpg)
+![hand drawn ink detail](docs/samples/hand_drawn_ink_crop_360dpi.jpg)
+
+Two sections on top of the hand-drawn geometry, so a print looks made with a
+pen on paper. Both are off by default and only work while the hand-drawn
+look is on (`hand.enabled`); switching that off gives clean machine output
+and keeps every value. They apply to PNG, TIFF, the editor preview and MP4
+frames. The plotter SVG stays as it was: there the pen and the paper are real.
+
+- `ink.pressure`: the stroke width swells and thins along every stroke
+  (`pressure_wavelength_mm`). `pool`: a stroke starts a little wider where the
+  pen lands. `taper_mm`: it thins out where the pen lifts. Lines, shape
+  outlines, hatch lines and cell or ribbon outlines all get this.
+- `ink.bleed_mm`, `bleed_rough`: ink creeps into the paper, unevenly along an edge.
+- `ink.granulation`: ink thins out on the raised tooth of the paper, in
+  patches, so flat colour gets a fine speckle.
+- `ink.edge_pool`, `edge_mm`: ink collects and dries darker at the rims of
+  filled shapes, cells and ribbons.
+- `paper.grain`, `grain_mm`: the tooth. `fibres`, `fibre_length_mm`: faint
+  streaks of pulp. `mottle`, `mottle_mm`: a cloudy unevenness of tone.
+
+Everything is placed in millimetres on the sheet, so the texture is the same
+at any dpi, joins across the strips of a big print and the 100% window of the
+editor, and stays put on the paper in a video while the lines move. Detail
+finer than a pixel is left out rather than aliased, so judge grain and bleed
+in the 100% view. An A2 sheet at 360 dpi takes about 15 s more with texture.
+
 ## Ribbons (phase 2)
 
 ```bash
@@ -534,6 +574,7 @@ more architectural look. Turn it on with `quantise.enabled` (preset section
 | `color.py` | OKLCH harmonic palettes and colour drivers (angle, position, length, random, index) |
 | `image.py` | Picture as density and colour map: line spacing from brightness, palette by k-means, colour areas |
 | `handdrawn.py` | Wobble, tremor, multiple passes, imperfect ends, pen lifts |
+| `texture.py` | Paper and ink: stroke width from pen pressure, bleeding and granulating ink, paper grain, fibres and mottle |
 | `render/raster.py` | PNG and 8/16-bit TIFF with skia, rendered in strips to save memory |
 | `render/svg.py` | Mono SVG in mm, path simplification and plotter ordering |
 | `animate.py` | MP4: grow lines from their seeds, re-integrate them in a drifting field, render frames in parallel, encode with ffmpeg |
@@ -558,6 +599,7 @@ See `presets/*.json`. The main knobs:
   keeps every value below for when it is switched back on; all 0 also gives
   clean lines; `wobble_mm`, `tremor_mm`, `passes`,
   `pass_spread_mm`, `end_jitter_mm`, `gap_rate_per_m`
+- `ink.*`, `paper.*`: see Paper and ink above
 - `ribbons.*`: see Ribbons above
 - `shapes.*`: see Shapes above
 - `cells.*`: see Cells above
