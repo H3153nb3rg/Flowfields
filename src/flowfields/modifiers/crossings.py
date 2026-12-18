@@ -153,6 +153,10 @@ def layout(p, lines: list[np.ndarray], prior: list | None = None) -> Layout:
     pal_idx = color.assign(lines, p.color, c.width_mm, c.height_mm) if lines else np.zeros(0, np.int64)
     lay = Layout(copy.copy(cp), second_field(p), c, p.tracing.step_mm, [tr.lines[i] for i in ok], seeds, nb, nf,
                  np.asarray(pal_idx, np.int64), max(int(p.color.count), 1), p.stroke.width_mm)
+    if p.quantise.enabled:  # an architectural net: the cross lines snap too
+        from . import quantise
+
+        lay.snap = quantise.layout(p)
     if cp.fill != "none" and cp.fill_pattern == "checker":
         # The checker of the traced lines, remembered so that moving lines keep it.
         prepare(lay, lines, [arc(l) for l in lines], np.arange(len(lines)))

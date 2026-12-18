@@ -11,6 +11,7 @@ from ..color import HARMONIES
 from ..field import FALLOFFS, FEATURE_KINDS
 from ..modifiers import cells as ce
 from ..modifiers import crossings as cr
+from ..modifiers import quantise as qu
 from ..modifiers import ribbons as rb
 from ..modifiers import shapes as sh
 from ..params import Params
@@ -215,6 +216,18 @@ SECTIONS: list[tuple[str, list[Control]]] = [
         F("cells.plot_fill_mm", "plotter fill mm", 0.1, 5, "%.2f",
           tip="Mono SVG: spacing of the pen lines that fill a solid cell."),
         Control("cells.seed", "cell seed", "seed"),
+    ]),
+    ("Quantise: set angles (phase 2)", [
+        Control("quantise.enabled", "quantise on", "bool",
+                tip="Snap the lines to a few directions. Runs first: other modifiers use the snapped lines."),
+        F("quantise.angle_deg", "angle step deg", 5, 180, "%.0f", tip="45: eight directions. 60: six. 90: four."),
+        F("quantise.offset_deg", "turn deg", -90, 90, "%.0f", tip="Turns the set of directions."),
+        Control("quantise.style", "style", "choice", choices=qu.STYLES,
+                tip="snap: nearest direction, long straight runs. stairs: two directions, stays on the line."),
+        F("quantise.segment_mm", "step mm", 0.5, 60, "%.1f", tip="Longer: longer straight runs, fewer corners."),
+        F("quantise.corner_mm", "corner radius mm", 0, 20, "%.1f"),
+        F("quantise.share", "share of lines", 0, 1, "%.2f", tip="The other lines keep their curves."),
+        Control("quantise.seed", "quantise seed", "seed"),
     ]),
     ("Crossings and hatching (phase 2)", [
         Control("crossings.enabled", "crossings on", "bool",
