@@ -146,6 +146,32 @@ class Shapes:
 
 
 @dataclass
+class Cells:
+    """Phase 2: Voronoi cells around seed points picked on the lines, drawn
+    below ribbons and shapes."""
+
+    enabled: bool = False
+    style: str = "solid"  # solid | outline | concentric | hatch | mix
+    size_min_mm: float = 6.0  # distance between neighbouring seeds, about a cell's width
+    size_max_mm: float = 24.0
+    size_bias: float = 1.5  # >1: more small cells than big ones
+    size_by: str = "noise"  # random | noise (regions of big and small cells)
+    size_noise_mm: float = 220.0  # wavelength of the size noise
+    share: float = 1.0  # fraction of lines that may hold seeds
+    gap_mm: float = 1.5  # free space between neighbouring cells
+    round_mm: float = 0.0  # corner radius
+    fill_share: float = 1.0  # fraction of cells drawn; the others stay open
+    max_cell_mm: float = 0.0  # leave out cells wider than this (0: keep all)
+    colors: str = "line"  # line: the seed line's colour | random palette colour
+    ring_mm: float = 1.5  # concentric: spacing of the rings
+    hatch_mm: float = 1.0  # hatch: spacing of the lines inside
+    hatch_deg: float = 0.0  # hatch: angle to the flow at the seed
+    lines: str = "over"  # the lines: over the cells | under them | cut (break at the gaps) | none
+    plot_fill_mm: float = 0.5  # mono SVG: spacing of the pen lines that fill a solid cell
+    seed: int = 7
+
+
+@dataclass
 class Animation:
     """MP4 export: the lines grow, then the field drifts along the noise z axis."""
 
@@ -183,6 +209,7 @@ class Params:
     hand: HandDrawn = dc_field(default_factory=HandDrawn)
     ribbons: Ribbons = dc_field(default_factory=Ribbons)
     shapes: Shapes = dc_field(default_factory=Shapes)
+    cells: Cells = dc_field(default_factory=Cells)
     animation: Animation = dc_field(default_factory=Animation)
 
     def to_dict(self) -> dict[str, Any]:

@@ -245,9 +245,56 @@ claim the space first and smaller ones fill the gaps. Turn it on with
   the lines, not of the shapes, so big shapes can touch or overlap later in a
   long drift.
 
+## Voronoi cells (phase 2)
+
+```bash
+flowfields render presets/cells.json -o out/cells.png --dpi 100
+flowfields render presets/cells_sketch_dark.json -o out/plot.svg
+```
+
+| `cells` | `cells_sketch_dark` |
+| --- | --- |
+| ![cells](docs/samples/cells.jpg) | ![cells sketch dark](docs/samples/cells_sketch_dark.jpg) |
+
+Details at 360 dpi, 100% (lines cut at the cell gaps; hand-drawn rings and hatching):
+
+![cells detail](docs/samples/cells_crop_360dpi.jpg)
+![cells sketch detail](docs/samples/cells_sketch_dark_crop_360dpi.jpg)
+
+The third geometric modifier splits the sheet into Voronoi cells around seed
+points that lie on the flowfield lines. Seeds are picked by dart throwing:
+candidates every millimetre along the lines, in random order, each kept only
+where it stays about one cell size away from the seeds before it. With
+`size_by: noise` the cell size changes smoothly across the sheet, so regions
+of big and of small cells form. Cells are clipped to the margins, shrunk by
+half of `gap_mm` on every side, and rounded by `round_mm`. Turn it on with
+`cells.enabled` (preset section `cells`, editor panel "Voronoi cells
+(phase 2)").
+
+- `style`: `solid`, `outline`, `concentric` (nested outlines `ring_mm`
+  apart), `hatch` (lines `hatch_mm` apart at `hatch_deg` to the flow at the
+  seed), or `mix` (a random style per cell).
+- Size: `size_min_mm` to `size_max_mm` is the distance between neighbouring
+  seeds, about a cell's width; `size_bias` above 1 makes small cells more
+  common; `size_by` `random` or `noise` over `size_noise_mm`.
+- `share` of lines that may hold seeds. `fill_share` of cells drawn: the
+  others stay open but still shape their neighbours. `max_cell_mm` leaves
+  out cells wider than that (0 keeps all).
+- `colors`: `line` (the colour of the seed's line, so cells follow the
+  colour driver) or `random` palette colour.
+- `lines`: `over` (on top of the cells), `under`, `cut` (lines break at the
+  gaps, so each cell shows its own piece of the flow), or `none`.
+- Cells sit below ribbons and shapes, which ignore them.
+- Mono SVG: solid cells are drawn as their outline plus pen lines
+  `plot_fill_mm` apart, running along the flow at the seed.
+- MP4: the Voronoi diagram is rebuilt every frame from where the seeds are,
+  so cells grow in from their seeds as the lines reach them, then shift and
+  breathe with the drift. When the water drift fades a line out, its cells
+  go with it and the neighbours close the space.
+
 ## Pipeline
 
-`params → field → seeding → tracing → modifiers (ribbons, shapes) → style → Scene → renderers`
+`params → field → seeding → tracing → modifiers (cells, ribbons, shapes) → style → Scene → renderers`
 
 | Module | What it does |
 | --- | --- |
@@ -261,7 +308,7 @@ claim the space first and smaller ones fill the gaps. Turn it on with
 | `render/svg.py` | Mono SVG in mm, path simplification and plotter ordering |
 | `animate.py` | MP4: grow lines from their seeds, re-integrate them in a drifting field, render frames in parallel, encode with ffmpeg |
 | `water.py` | Water-surface drift: lines as coupled, damped elastic strings with even spacing, fuzz and gap filling |
-| `modifiers/` | Phase 2 stack. A modifier makes a layout once on the traced lines (in arc length along each line), then builds geometry on any version of those lines, so stills and the animation share it. `ribbons.py`, then `shapes.py`, which keeps clear of the ribbons |
+| `modifiers/` | Phase 2 stack. A modifier makes a layout once on the traced lines (in arc length along each line), then builds geometry on any version of those lines, so stills and the animation share it. `cells.py` (Voronoi cells, drawn below the rest), `ribbons.py`, then `shapes.py`, which keeps clear of the ribbons |
 | `export.py` | Shared export for CLI and UI, writes the parameters next to the file |
 | `ui/` | Dear PyGui editor: `schema.py` maps controls to parameters, `worker.py` keeps only the newest redraw, `preview.py` fits the sheet and renders 100% details |
 
@@ -279,6 +326,7 @@ See `presets/*.json`. The main knobs:
   `pass_spread_mm`, `end_jitter_mm`, `gap_rate_per_m`
 - `ribbons.*`: see Ribbons above
 - `shapes.*`: see Shapes above
+- `cells.*`: see Voronoi cells above
 
 ## Tests
 
@@ -294,5 +342,5 @@ pytest
 4. Print extras: crop marks, soft proofing
 5. Plotter: per-colour layers
 6. Animation: growing lines, then a drifting field, MP4 export
-7. Phase 2: geometric modifiers. Ribbons, then shapes along lines with
-   packing (this version); next crossings and hatching, cells, quantise
+7. Phase 2: geometric modifiers. Ribbons, shapes along lines with packing,
+   Voronoi cells (this version); next crossings and hatching, quantise

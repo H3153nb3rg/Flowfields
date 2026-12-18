@@ -13,8 +13,10 @@ Each layout also says which stretches of each line stay plain lines. The
 stack keeps a stretch only where every modifier keeps it.
 
 Later modifiers get the earlier layouts, so shapes keep clear of ribbons.
-Filled or outlined geometry goes in ``Geometry.bands``: ribbon ``Band``s and
-``shapes.Shape``s, drawn in that order between the lines.
+Filled or outlined geometry goes in ``Geometry.bands``: Voronoi cells and
+shapes as ``shapes.Shape``s, ribbons as ``Band``s, drawn in stack order
+(cells, ribbons, shapes) between the lines. Cells can put the plain lines
+on top of every band (their layout's ``over``).
 
 To add a modifier: write a module with ``enabled``, ``layout`` and
 ``realize``, a parameter section in params.py, controls in ui/schema.py, and
@@ -61,9 +63,9 @@ class Geometry:
 
 
 def _modules():
-    from . import ribbons, shapes
+    from . import cells, ribbons, shapes
 
-    return [ribbons, shapes]
+    return [cells, ribbons, shapes]  # cells first: they sit below ribbons and shapes
 
 
 def enabled(p) -> list:
@@ -107,7 +109,8 @@ def realize(layouts: list, lines: list[np.ndarray], keys: np.ndarray | None = No
             ref.append(i)
             key.append(int(k) * KEY_STRIDE + j)
             nominal.append(min(b, s[-1]) - max(a, 0.0))
-    above = len(out_l)
+    # Plain lines go below the bands, unless a layout (cells) puts them on top.
+    above = 0 if any(getattr(lay, "over", False) for _, lay in layouts) else len(out_l)
 
     bands: list[Band] = []
     for mod, lay in layouts:
