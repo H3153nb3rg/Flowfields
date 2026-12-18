@@ -2,9 +2,12 @@
 
 Left: one slider per parameter, grouped like the presets. Right: the whole
 sheet, redrawn in the background as you drag, and a 100% detail of the print.
-Ctrl+click a slider to type an exact value.
+Ctrl+click a slider to type an exact value. Under "Composed field", clicks
+on the sheet place vortices, attractors and repellers; drag one to move it,
+right-click it to delete it.
 
-Keys: Ctrl+Z undo, Ctrl+Y redo, Ctrl+S save preset, Ctrl+E export."""
+Keys: Ctrl+Z undo, Ctrl+Y redo, Ctrl+S save preset, Ctrl+E export,
+Delete removes the selected feature."""
 
 from __future__ import annotations
 
@@ -19,15 +22,20 @@ import numpy as np
 
 from ..color import hex_to_rgb, palette, rgb_to_hex
 from ..export import export
-from ..params import Params
+from ..params import Feature, Params
 from ..render.raster import MM_PER_INCH
 from ..scene import build_scene
+from . import features as feat
 from .history import History
 from .preview import Preview, SceneCache, detail, make_preview
-from .schema import CONTROLS, PAPER, SECTIONS, Control, get_value, set_value
+from .schema import CONTROLS, FEATURE_CONTROLS, PAPER, SECTIONS, Control, get_value, set_value
 from .worker import LatestWorker
 
 CONTROLS_W = 440
+CLICK_DETAIL = "move the 100% detail"
+CLICK_FEATURES = "place and move features"
+MARK_COLOR = (230, 60, 40, 255)
+MARK_SELECTED = (30, 120, 230, 255)
 DETAIL_PX = 512
 EXPORT_KINDS = {
     "PNG colour": (".png", 8),
@@ -59,6 +67,8 @@ class App:
         self.export_done = False
         self.preview_worker = LatestWorker(self._compute_preview, "preview")
         self.detail_worker = LatestWorker(self._compute_detail, "detail")
+        self.selected: int | None = None  # feature of the composed field shown in the panel
+        self.dragging: int | None = None
 
     # ---------- background work ----------
 
@@ -93,6 +103,7 @@ class App:
             self.history.push(p, key)
         self.update_swatches()
         self.update_export_info()
+        self.draw_overlay()
         self.request_preview()
 
     def sync_widgets(self) -> None:
@@ -102,6 +113,7 @@ class App:
                 v = [x * 255 for x in hex_to_rgb(v)] + [255]
             dpg.set_value(_tag(c), v)
         dpg.set_value("paper", self._paper_name())
+        self.refresh_features()
 
     def load_params(self, p: Params, record: bool = True) -> None:
         self.set_params(p, record=record)
@@ -270,18 +282,161 @@ class App:
         self.tex_id += 1
         new = f"{image}_tex{self.tex_id}"
         dpg.add_raw_texture(w, h, flat, format=dpg.mvFormat_Float_rgba, tag=new, parent="textures")
-        dpg.configure_item(image, texture_tag=new, width=w, height=h)
+        if image == "sheet":  # a drawlist, so the feature markers can go on top
+            dpg.configure_item("sheet", width=w, height=h)
+            dpg.configure_item("sheet_img", texture_tag=new, pmax=(w, h))
+        else:
+            dpg.configure_item(image, texture_tag=new, width=w, height=h)
         if tag is not None:
             dpg.delete_item(tag)
         self.textures[image] = (new, (w, h))
 
-    def on_sheet_click(self, *_):
-        if self.preview is None:
+    # ---------- mouse on the sheet ----------
+
+    def _sheet_mouse(self) -> tuple[float, float] | None:
+        """Mouse position in sheet pixels, or None when it is not over the sheet."""
+        if self.preview is None or not dpg.is_item_visible("sheet"):
+            return None
+        mx, my = dpg.get_mouse_pos(local=False)
+        x0, y0 = dpg.get_item_rect_min("sheet")
+        w, h = dpg.get_item_rect_size("sheet")
+        x, y = mx - x0, my - y0
+        if not (0 <= x < w and 0 <= y < h):
+            return None
+        return x, y
+
+    def _editing_features(self) -> bool:
+        return dpg.get_value("click_mode") == CLICK_FEATURES
+
+    def on_mouse_down(self, sender, button):
+        pos = self._sheet_mouse()
+        if pos is None:
+            return
+        if not self._editing_features():
+            if button == dpg.mvMouseButton_Left:
+                self.on_sheet_click(*pos)
+            return
+        dpi = self.preview.dpi
+        i = feat.hit(self.params, *pos, dpi)
+        if button == dpg.mvMouseButton_Right:
+            if i is not None:
+                self.delete_feature(i)
+            return
+        if button != dpg.mvMouseButton_Left:
+            return
+        if i is None:
+            tmpl = self._template()
+            p, i = feat.add(self.params, *pos, dpi, tmpl)
+            self.set_params(p, f"feature.add.{len(p.field.features)}")
+            self.say(f"Added a {tmpl.kind}. Drag it to move it, right-click it to delete it.")
+        self.selected = i
+        self.dragging = i
+        self.refresh_features()
+
+    def on_mouse_move(self, *_):
+        if self.dragging is None:
+            return
+        if not dpg.is_mouse_button_down(dpg.mvMouseButton_Left):
+            self.dragging = None
             return
         mx, my = dpg.get_mouse_pos(local=False)
         x0, y0 = dpg.get_item_rect_min("sheet")
+        i = self.dragging
+        if i >= len(self.params.field.features):
+            self.dragging = None
+            return
+        self.set_params(feat.move(self.params, i, mx - x0, my - y0, self.preview.dpi), f"feature.move.{i}")
+        self._sync_feature_widgets()
+
+    def on_mouse_release(self, *_):
+        self.dragging = None
+
+    def on_delete_key(self, *_):
+        if self.selected is not None and self._editing_features():
+            self.delete_feature(self.selected)
+
+    # ---------- composed field ----------
+
+    def _template(self) -> Feature:
+        """A new feature gets the kind picked in the panel and, if one is
+        selected, its other settings, so a row of equal vortices is quick."""
+        kind = dpg.get_value("new_kind")
+        fs = self.params.field.features
+        base = fs[self.selected] if self.selected is not None and self.selected < len(fs) else Feature()
+        return Feature(**{**base.__dict__, "kind": kind})
+
+    def delete_feature(self, i: int) -> None:
+        self.set_params(feat.remove(self.params, i), "")
+        self.selected = None if not self.params.field.features else min(i, len(self.params.field.features) - 1)
+        self.dragging = None
+        self.refresh_features()
+
+    def clear_features(self, *_):
+        if self.params.field.features:
+            p = copy.deepcopy(self.params)
+            p.field.features = []
+            self.selected = None
+            self.set_params(p, "")
+            self.refresh_features()
+
+    def on_select_feature(self, sender, label):
+        names = self._feature_names()
+        self.selected = names.index(label) if label in names else None
+        self.refresh_features()
+
+    def on_feature_control(self, sender, value, c: Control) -> None:
+        if self.selected is None:
+            return
+        self.set_params(feat.set_feature_value(self.params, self.selected, c, value), f"feature.{self.selected}.{c.path}")
+
+    def _feature_names(self) -> list[str]:
+        return [f"{i + 1}: {f.kind} at {f.x:.2f}, {f.y:.2f}" for i, f in enumerate(self.params.field.features)]
+
+    def _sync_feature_widgets(self) -> None:
+        fs = self.params.field.features
+        if self.selected is None or self.selected >= len(fs):
+            return
+        f = fs[self.selected]
+        for c in FEATURE_CONTROLS:
+            dpg.set_value("feat:" + c.path, getattr(f, c.path))
+        names = self._feature_names()
+        dpg.configure_item("feature_select", items=names)
+        dpg.set_value("feature_select", names[self.selected])
+
+    def refresh_features(self) -> None:
+        """Rebuild the list and the panel of the selected feature."""
+        fs = self.params.field.features
+        if self.selected is not None and self.selected >= len(fs):
+            self.selected = len(fs) - 1 if fs else None
+        names = self._feature_names()
+        dpg.configure_item("feature_select", items=names)
+        dpg.set_value("feature_select", names[self.selected] if self.selected is not None else "")
+        dpg.configure_item("feature_panel", show=self.selected is not None)
+        if self.selected is not None:
+            self._sync_feature_widgets()
+        self.draw_overlay()
+
+    def draw_overlay(self) -> None:
+        if not dpg.does_item_exist("overlay"):
+            return
+        dpg.delete_item("overlay", children_only=True)
+        if self.preview is None or not dpg.get_value("show_markers"):
+            return
+        dpi = self.preview.dpi
+        for i, f in enumerate(self.params.field.features):
+            m = feat.marker(self.params, f, dpi)
+            col = MARK_SELECTED if i == self.selected else MARK_COLOR
+            ring = (*col[:3], 110)
+            dpg.draw_circle(m["center"], m["radius"], color=ring, thickness=1, parent="overlay")
+            dpg.draw_circle(m["center"], 5, color=col, fill=(255, 255, 255, 200), thickness=2, parent="overlay")
+            for a, b in m["arrows"]:
+                dpg.draw_arrow(b, a, color=col, thickness=2, size=5, parent="overlay")
+            dpg.draw_text((m["center"][0] + 7, m["center"][1] - 18), str(i + 1), color=col, size=14,
+                          parent="overlay")
+
+    def on_sheet_click(self, x: float, y: float):
         k = MM_PER_INCH / self.preview.dpi
-        self.detail_center = ((mx - x0) * k, (my - y0) * k)
+        self.detail_center = (x * k, y * k)
         if not dpg.get_value("show_detail"):
             dpg.set_value("show_detail", True)
             self.on_show_detail()
@@ -308,6 +463,7 @@ class App:
                 first = self.preview is None
                 self.preview = pv
                 self.show_texture("sheet", pv.rgba)
+                self.draw_overlay()
                 t = " | ".join(f"{k} {v:.2f}s" for k, v in pv.timings.items())
                 dpg.set_value("status_info", f"{len(pv.scene.lines)} lines | {t}")
                 if first and self.detail_center is None:
@@ -342,7 +498,8 @@ class App:
                 with dpg.child_window(width=CONTROLS_W, tag="controls"):
                     self._build_top()
                     for title, controls in SECTIONS:
-                        with dpg.collapsing_header(label=title, default_open=title in ("Field", "Seeding & tracing", "Ribbons (phase 2)")):
+                        with dpg.collapsing_header(label=title, default_open=title in (
+                                "Field", "Composed field", "Seeding & tracing", "Ribbons (phase 2)")):
                             if title == "Canvas":
                                 with dpg.group(horizontal=True):
                                     dpg.add_combo(["custom", *PAPER], tag="paper", width=120,
@@ -352,10 +509,14 @@ class App:
                                 self._build_control(c)
                             if title == "Stroke & colour":
                                 dpg.add_drawlist(CONTROLS_W - 40, 24, tag="swatches")
+                            if title == "Composed field":
+                                self._build_features()
                     self._build_export()
                 with dpg.group():
                     with dpg.group(horizontal=True):
-                        dpg.add_image("blank", tag="sheet")
+                        with dpg.drawlist(64, 64, tag="sheet"):
+                            dpg.draw_image("blank", (0, 0), (64, 64), tag="sheet_img")
+                            dpg.add_draw_layer(tag="overlay")
                         with dpg.group(tag="detail_group"):
                             dpg.add_text("100% detail. Click the sheet to move it.")
                             dpg.add_image("blank", tag="detail", width=DETAIL_PX, height=DETAIL_PX)
@@ -367,11 +528,11 @@ class App:
                     dpg.add_text("Ctrl+click a slider to type a value | Ctrl+Z / Ctrl+Y undo, redo",
                                  tag="status_msg", wrap=0)
 
-        with dpg.item_handler_registry(tag="sheet_handlers"):
-            dpg.add_item_clicked_handler(callback=self.on_sheet_click)
-        dpg.bind_item_handler_registry("sheet", "sheet_handlers")
-
         with dpg.handler_registry():
+            dpg.add_mouse_click_handler(callback=self.on_mouse_down)
+            dpg.add_mouse_move_handler(callback=self.on_mouse_move)
+            dpg.add_mouse_release_handler(button=dpg.mvMouseButton_Left, callback=self.on_mouse_release)
+            dpg.add_key_press_handler(dpg.mvKey_Delete, callback=self.on_delete_key)
             for key, fn in ((dpg.mvKey_Z, self.undo), (dpg.mvKey_Y, self.redo),
                             (dpg.mvKey_S, lambda *_: dpg.show_item("dlg_save")),
                             (dpg.mvKey_E, self.start_export)):
@@ -379,6 +540,7 @@ class App:
 
         self.update_swatches()
         self.update_export_info()
+        self.refresh_features()
 
     def _ctrl(self, fn):
         def handler(*args):
@@ -421,6 +583,36 @@ class App:
         if c.tip:
             with dpg.tooltip(_tag(c)):
                 dpg.add_text(c.tip)
+
+    def _build_features(self) -> None:
+        dpg.add_text("Clicks on the sheet:", color=(150, 150, 150))
+        dpg.add_radio_button([CLICK_DETAIL, CLICK_FEATURES], tag="click_mode", default_value=CLICK_DETAIL,
+                             callback=lambda *_: self.say(
+                                 "Click to add, drag to move, right-click or Delete to remove."
+                                 if self._editing_features() else "Click the sheet to move the 100% detail."))
+        with dpg.group(horizontal=True):
+            dpg.add_combo(list(FEATURE_CONTROLS[0].choices), tag="new_kind", default_value="vortex", width=110,
+                          label="new")
+            dpg.add_checkbox(label="show markers", tag="show_markers", default_value=True,
+                             callback=lambda *_: self.draw_overlay())
+            dpg.add_button(label="remove all", callback=self.clear_features)
+        dpg.add_combo([], tag="feature_select", width=220, label="feature", callback=self.on_select_feature)
+        with dpg.group(tag="feature_panel", show=False):
+            for c in FEATURE_CONTROLS:
+                kw = dict(label=c.label, tag="feat:" + c.path, callback=self.on_feature_control, user_data=c)
+                v = getattr(Feature(), c.path)
+                if c.kind == "float":
+                    dpg.add_slider_float(default_value=v, min_value=c.lo, max_value=c.hi, format=c.fmt, width=220,
+                                         clamped=False, **kw)
+                elif c.kind == "bool":
+                    dpg.add_checkbox(default_value=v, **kw)
+                elif c.kind == "choice":
+                    dpg.add_combo(list(c.choices), default_value=v, width=220, **kw)
+                if c.tip:
+                    with dpg.tooltip("feat:" + c.path):
+                        dpg.add_text(c.tip)
+            dpg.add_button(label="delete this feature",
+                           callback=lambda *_: self.selected is not None and self.delete_feature(self.selected))
 
     def _build_export(self) -> None:
         with dpg.collapsing_header(label="Export", default_open=True):
