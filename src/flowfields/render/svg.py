@@ -1,5 +1,5 @@
-"""Mono SVG for a pen plotter: real millimetre units, simplified paths,
-and a greedy travel-order sort so the pen moves less between lines."""
+"""SVG for a pen plotter: real millimetre units, simplified paths, one
+layer per pen (or one black layer), each in a short-travel order."""
 
 from __future__ import annotations
 
@@ -9,7 +9,10 @@ import numpy as np
 
 from ..modifiers import Band, band_ring, end_dir
 from ..modifiers.shapes import hatch_lines
+from ..color import rgb_to_hex
+from ..params import Plotter
 from ..scene import Scene
+from .plotter import Pen, Plan, order_paths, parse_pens, plan
 
 
 def rdp(pts: np.ndarray, eps: float) -> np.ndarray:
@@ -36,26 +39,8 @@ def rdp(pts: np.ndarray, eps: float) -> np.ndarray:
 
 
 def sort_for_plotter(lines: list[np.ndarray]) -> list[np.ndarray]:
-    """Nearest-neighbour ordering, reversing lines when that is closer."""
-    if not lines:
-        return []
-    starts = np.array([l[0] for l in lines])
-    ends = np.array([l[-1] for l in lines])
-    used = np.zeros(len(lines), dtype=bool)
-    order, pos = [], np.zeros(2)
-    for _ in range(len(lines)):
-        ds = np.hypot(*(starts - pos).T)
-        de = np.hypot(*(ends - pos).T)
-        ds[used] = de[used] = np.inf
-        i_s, i_e = int(np.argmin(ds)), int(np.argmin(de))
-        if ds[i_s] <= de[i_e]:
-            i, line = i_s, lines[i_s]
-        else:
-            i, line = i_e, lines[i_e][::-1]
-        used[i] = True
-        order.append(line)
-        pos = line[-1]
-    return order
+    """Plotting order: greedy nearest neighbour, then 2-opt (see plotter.py)."""
+    return order_paths(lines, "2opt")
 
 
 def band_pen_lines(b: Band, spacing_mm: float) -> list[np.ndarray]:
@@ -88,26 +73,76 @@ def band_pen_lines(b: Band, spacing_mm: float) -> list[np.ndarray]:
     return out
 
 
-def save_svg(scene: Scene, path: str | Path, tolerance_mm: float = 0.02, stroke: str = "#000000",
-             sort: bool = True) -> Path:
-    pen = list(scene.lines)
-    for b in scene.bands:
-        if getattr(b, "extra", False):
-            continue  # a filled shape's pen lines already trace its contour
-        pen += band_pen_lines(b, scene.plot_fill_mm)
-    lines = [rdp(l, tolerance_mm) for l in pen]
-    if sort:
-        lines = sort_for_plotter(lines)
+def pen_items(scene: Scene, mono: bool) -> list[tuple[np.ndarray, tuple]]:
+    """Every pen path with its colour. Mono skips a filled shape's extra
+    outline (its fill lines already trace the contour); with pens the outline
+    is drawn in its own colour."""
+    items = [(l, tuple(c)) for l, c in zip(scene.lines, scene.colors)]
+    for b, c in zip(scene.bands, scene.band_colors):
+        if mono and getattr(b, "extra", False):
+            continue
+        items += [(l, tuple(c)) for l in band_pen_lines(b, scene.plot_fill_mm)]
+    return items
+
+
+def plan_scene(scene: Scene, opts: Plotter | None = None, sort: bool = True) -> Plan:
+    opts = opts or Plotter()
+    mono = opts.layers == "mono"
+    if opts.layers not in ("mono", "pens"):
+        raise ValueError(f"Unknown plotter layers '{opts.layers}', use mono or pens")
+    items = [(rdp(l, opts.tolerance_mm), c) for l, c in pen_items(scene, mono) if len(l) > 1]
+    if mono:
+        items = [(l, (0.0, 0.0, 0.0)) for l, _ in items]
+    pens = [] if mono else parse_pens(opts.pens)
+    return plan(items, scene.background, pens, 1 if mono else opts.max_pens, opts.order,
+                opts.optimize if sort else "none", opts.join_mm)
+
+
+def _layer(i: int, pen: Pen, pause: bool, width: float) -> list[str]:
+    name = f"{'!' if pause and i > 0 else ''}{i + 1} pen {pen.hex}"
+    out = [f'<g inkscape:groupmode="layer" inkscape:label="{name}" id="pen{i + 1}" fill="none" '
+           f'stroke="{pen.hex}" stroke-width="{width}" stroke-linecap="round" stroke-linejoin="round">']
+    for l in pen.paths:
+        out.append('<path d="M' + " L".join(f"{x:.3f},{y:.3f}" for x, y in l) + '"/>')
+    out.append("</g>")
+    return out
+
+
+def _write(path: Path, scene: Scene, layers: list[list[str]], note: str, background: bool) -> None:
     w, h = scene.width_mm, scene.height_mm
+    bg = f' style="background:{rgb_to_hex(scene.background)}"' if background else ""
     out = [
         '<?xml version="1.0" encoding="UTF-8"?>',
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}mm" height="{h}mm" viewBox="0 0 {w} {h}">',
-        f'<g fill="none" stroke="{stroke}" stroke-width="{scene.width_mm_stroke}" '
-        'stroke-linecap="round" stroke-linejoin="round">',
+        f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" '
+        f'width="{w}mm" height="{h}mm" viewBox="0 0 {w} {h}"{bg}>',
+        f"<desc>{note}</desc>",
     ]
-    for l in lines:
-        d = "M" + " L".join(f"{x:.3f},{y:.3f}" for x, y in l)
-        out.append(f'<path d="{d}"/>')
-    out += ["</g>", "</svg>", ""]
-    Path(path).write_text("\n".join(out))
-    return Path(path)
+    for l in layers:
+        out += l
+    out += ["</svg>", ""]
+    path.write_text("\n".join(out))
+
+
+def save_svg(scene: Scene, path: str | Path, opts: Plotter | None = None, sort: bool = True) -> Path:
+    """Plotter SVG in millimetres. Each pen is an Inkscape layer named
+    "N pen #rrggbb" (AxiDraw plots layer N on its own; a leading "!" makes
+    it pause for the pen change). The sheet colour is only a page background
+    for viewing, never a path."""
+    opts = opts or Plotter()
+    path = Path(path)
+    pl = plan_scene(scene, opts, sort)
+    mono = opts.layers == "mono"
+    layers = [_layer(i, p, opts.pause and not mono, scene.width_mm_stroke) for i, p in enumerate(pl.pens)]
+    _write(path, scene, layers, pl.summary(), background=not mono)
+    if opts.split_files and not mono:
+        for i, (p, lay) in enumerate(zip(pl.pens, layers)):
+            one = path.with_name(f"{path.stem}_pen{i + 1}_{p.hex[1:]}{path.suffix}")
+            _write(one, scene, [_layer(0, p, False, scene.width_mm_stroke)], pl.summary().splitlines()[i], True)
+    return path
+
+
+def read_summary(path: str | Path) -> str:
+    """The per-pen summary stored in a plotter SVG's <desc>."""
+    text = Path(path).read_text()
+    a, b = text.find("<desc>"), text.find("</desc>")
+    return text[a + 6:b] if a >= 0 else ""

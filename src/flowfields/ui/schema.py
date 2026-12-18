@@ -16,6 +16,7 @@ from ..modifiers import quantise as qu
 from ..modifiers import ribbons as rb
 from ..modifiers import shapes as sh
 from ..params import Params
+from ..render import plotter as pl
 
 SEEDING_MODES = ["streamline", "poisson", "random", "grid"]
 DRIVERS = ["angle", "position", "length", "random", "index"]
@@ -36,7 +37,7 @@ PAPER = {
 class Control:
     path: str  # dotted path into Params, e.g. "field.noise_scale_mm"
     label: str
-    kind: str  # float | int | bool | choice | color | seed | path
+    kind: str  # float | int | bool | choice | color | seed | path | text
     lo: float = 0.0
     hi: float = 1.0
     fmt: str = "%.2f"
@@ -315,6 +316,25 @@ SECTIONS: list[tuple[str, list[Control]]] = [
           tip="Mono SVG: spacing of the pen lines that fill solid patches and marks."),
         Control("crossings.seed", "crossings seed", "seed"),
     ]),
+    ("Plotter SVG", [
+        Control("plotter.layers", "layers", "choice", choices=("mono", "pens"),
+                tip="mono: everything in one black layer. pens: one layer per colour, for a pen change each."),
+        Control("plotter.pens", "your pens", "text",
+                tip="Colours of the pens you own, e.g. #1b1b1b, #c0392b. Each colour of the drawing goes to "
+                    "the nearest pen. Empty: one pen per colour of the drawing."),
+        I("plotter.max_pens", "max pens", 1, 16, tip="Without your pens: more colours than this share pens."),
+        Control("plotter.order", "pen order", "choice", choices=pl.ORDERS,
+                tip="auto: the colour closest to the paper first, the strongest last, so it lies on top."),
+        Control("plotter.pause", "pause for pen change", "bool",
+                tip="AxiDraw: layer names start with '!', so it stops before every pen after the first."),
+        Control("plotter.optimize", "path order", "choice", choices=("2opt", "greedy", "none"),
+                tip="2opt: shortest pen-up travel. greedy: nearest next line. none: drawing order."),
+        F("plotter.join_mm", "join gaps under mm", 0, 2, "%.2f",
+          tip="Lines this close are drawn without lifting the pen."),
+        F("plotter.tolerance_mm", "simplify mm", 0, 0.5, "%.3f"),
+        Control("plotter.split_files", "one file per pen too", "bool",
+                tip="Also write name_pen1_rrggbb.svg and so on, for plotter software without layers."),
+    ]),
     ("Animation (MP4)", [
         I("animation.width_px", "width px", 320, 3840),
         I("animation.height_px", "height px", 240, 2160),
@@ -395,6 +415,8 @@ def set_value(p: Params, c: Control, value: Any) -> Params:
         value = bool(value)
     elif c.kind == "path":
         value = str(value).strip().strip('"')
+    elif c.kind == "text":
+        value = str(value).strip()
     if c.index is not None:
         t = list(getattr(obj, last))
         t[c.index] = value

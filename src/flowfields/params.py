@@ -297,6 +297,22 @@ class Crossings:
 
 
 @dataclass
+class Plotter:
+    """The plotter SVG. mono: every path in one black layer. pens: one
+    Inkscape/AxiDraw layer per pen colour, numbered in plotting order."""
+
+    layers: str = "mono"  # mono | pens
+    pens: str = ""  # your pen colours, e.g. "#1b1b1b, #c0392b"; each colour goes to the nearest. Empty: the drawing's colours
+    max_pens: int = 6  # without your pens: more colours than this share pens (photo colours)
+    order: str = "auto"  # auto (closest to the paper first) | light_first | dark_first | as_found
+    pause: bool = True  # AxiDraw: stop for a pen change before every layer after the first
+    optimize: str = "2opt"  # path order per pen: none | greedy | 2opt
+    join_mm: float = 0.1  # paths closer than this are drawn without lifting the pen
+    tolerance_mm: float = 0.02  # path simplification
+    split_files: bool = False  # also write one SVG per pen next to the main file
+
+
+@dataclass
 class Animation:
     """MP4 export: the lines grow, then the field drifts along the noise z axis."""
 
@@ -341,6 +357,7 @@ class Params:
     crossings: Crossings = dc_field(default_factory=Crossings)
     quantise: Quantise = dc_field(default_factory=Quantise)
     animation: Animation = dc_field(default_factory=Animation)
+    plotter: Plotter = dc_field(default_factory=Plotter)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

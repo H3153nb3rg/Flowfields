@@ -43,6 +43,7 @@ EXPORT_KINDS = {
     "TIFF colour, 16-bit": (".tif", 16),
     "TIFF colour, 8-bit": (".tif", 8),
     "SVG mono (plotter)": (".svg", 8),
+    "SVG pen layers (plotter)": (".svg", 8),
     "MP4 animation": (".mp4", 8),
 }
 
@@ -221,8 +222,11 @@ class App:
         kind = dpg.get_value("export_kind")
         c = self.params.canvas
         a = self.params.animation
-        if kind.startswith("SVG"):
+        if kind.startswith("SVG mono"):
             text = f"{c.width_mm:.0f} x {c.height_mm:.0f} mm, black, one path per line"
+        elif kind.startswith("SVG"):
+            pens = self.params.plotter.pens.strip() or f"up to {self.params.plotter.max_pens} from the colours"
+            text = f"{c.width_mm:.0f} x {c.height_mm:.0f} mm, one layer per pen ({pens})"
         elif kind.startswith("MP4"):
             text = (f"{a.width_px} x {a.height_px} px, {a.fps} fps, {a.duration_s:g} s "
                     f"({round(a.duration_s * a.fps)} frames, settings under Animation)")
@@ -239,6 +243,8 @@ class App:
         _, bits = EXPORT_KINDS[dpg.get_value("export_kind")]
         dpi = float(dpg.get_value("export_dpi"))
         params = copy.deepcopy(self.params)
+        if out.suffix == ".svg":
+            params.plotter.layers = "pens" if "pen layers" in dpg.get_value("export_kind") else "mono"
         self.exporting = True
         dpg.configure_item("export_btn", enabled=False)
         self.say(f"Exporting {out.name}...")
@@ -601,6 +607,8 @@ class App:
                 dpg.add_input_text(default_value=v, width=170, on_enter=True, hint="none", **kw)
                 dpg.add_button(label="...", callback=lambda: dpg.show_item("dlg_image"))
                 dpg.add_button(label="x", callback=lambda: self.on_image_path(""))
+        elif c.kind == "text":
+            dpg.add_input_text(default_value=v, width=220, on_enter=True, hint="none", **kw)
         if c.tip:
             with dpg.tooltip(_tag(c)):
                 dpg.add_text(c.tip)
