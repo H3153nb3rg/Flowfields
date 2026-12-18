@@ -86,13 +86,18 @@ def plain(lines: list[np.ndarray]) -> Geometry:
     return Geometry(lines=lines, s=[arc(l) for l in lines], ref=np.arange(n), key=None, nominal=None)
 
 
-def realize(layouts: list, lines: list[np.ndarray], keys: np.ndarray | None = None) -> Geometry:
+def realize(layouts: list, lines: list[np.ndarray], keys: np.ndarray | None = None,
+            z: float | None = None) -> Geometry:
     """Build the geometry of every layout on ``lines``. ``keys`` names the
-    traced line each one comes from (default: its position)."""
+    traced line each one comes from (default: its position). ``z`` is the
+    noise z of these lines in the animation (None: as traced)."""
     if not layouts:
         return plain(lines)
     keys = np.arange(len(lines)) if keys is None else np.asarray(keys)
     arcs = [arc(l) for l in lines]
+    for mod, lay in layouts:
+        if hasattr(mod, "prepare"):  # crossings: find this frame's crossings before keep() is asked
+            mod.prepare(lay, lines, arcs, keys, z)
 
     out_l: list[np.ndarray] = []
     out_s: list[np.ndarray] = []

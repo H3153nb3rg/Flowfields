@@ -366,12 +366,17 @@ across the main lines. Turn it on with `crossings.enabled` (preset section
 - Crossings sit above cells and below ribbons and shapes, which ignore them.
 - Mono SVG: hatching is pen lines already; solid patches and marks are
   filled with pen lines `plot_fill_mm` apart.
-- MP4: every crossing rides its main line, and each cross line piece is
-  bent so its ends stay on the moving crossings, so the net grows in with
-  the main lines (pieces grow out of the earlier line) and then sways with
-  the water. Patches are rebuilt from the moving lines every frame. A frame
-  of the `crossings` preset takes a few seconds per core, so a 30 s video
-  renders in about 20 minutes on 4 cores.
+- MP4: the crossings are found again in every frame. While the lines
+  grow, each cross line piece grows out of the crossing on the earlier main
+  line. While the field drifts, the cross lines are integrated again from
+  their seeds in the drifting second field (like the main lines in the
+  `follow` drift), so the net keeps meeting the moving lines. Which
+  crossings get a mark and which patches a fill comes from a hash of the
+  lines' identities, and checker patches keep the tone they had at the
+  start, so the pattern stays put. Near line ends, where an end moves across
+  a cross line, a few marks and patches come and go. A frame of the
+  `crossings` preset takes a few seconds per core, so a 30 s video renders
+  in about 25 minutes on 4 cores.
 
 ## Composed fields: vortices, attractors, repellers
 
