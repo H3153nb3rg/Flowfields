@@ -236,3 +236,46 @@ def test_shapes_grow_in_then_ride_the_drift(mode):
     frames = [job for _, job in zip(range(pl.n_frames), anim.jobs(pl))]
     img = anim.draw_job(pl, frames[-1])
     assert img.shape == (90, 160, 3) and img.std() > 5
+
+
+@pytest.mark.parametrize("style", STYLES)
+def test_outline_option_on_every_style(style):
+    base = build_scene(small(style=style, kind="square"))
+    lined = build_scene(small(style=style, kind="square", outline=True, outline_mm=0.8, outline_color="ink",
+                              outline_ink="#ff0000"))
+    edges = [i for i, b in enumerate(lined.bands) if b.edge_mm > 0]
+    assert edges and all(not lined.bands[i].fill for i in edges)
+    assert all(np.allclose(lined.band_colors[i], (1, 0, 0)) for i in edges)
+    assert all(lined.bands[i].edge_mm == pytest.approx(0.8) for i in edges)
+    extra = [b for b in lined.bands if b.extra]
+    if style == "solid":
+        assert len(extra) == len(edges) == len([b for b in lined.bands if b.fill])
+    else:
+        assert not extra  # the outer ring itself becomes the outline
+    assert not any(b.edge_mm for b in base.bands)
+
+
+def test_outline_colours_and_room():
+    p = small(style="solid", outline=True, outline_mm=1.5, outline_color="darker", colors="line")
+    scene = build_scene(p)
+    fills = [i for i, b in enumerate(scene.bands) if b.fill]
+    for i in fills:
+        assert np.allclose(scene.band_colors[i + 1], scene.band_colors[i] * 0.6)
+    bg = build_scene(small(style="solid", outline=True, outline_color="background"))
+    assert np.allclose(bg.band_colors[[b.extra for b in bg.bands]], bg.background)
+    # A wide outline needs room: shapes keep their gap outside it.
+    rings = [b.ring for b in outer(scene) if b.fill]
+    for a in range(len(rings)):
+        for b in range(a + 1, len(rings)):
+            d = np.hypot(*(rings[a][:, None] - rings[b][None]).T).min()
+            assert d >= 1.2 + 1.5 - 0.6
+    img = render_array(scene, 60)
+    assert img.shape[2] == 3
+
+
+def test_svg_skips_the_duplicate_outline(tmp_path):
+    scene = build_scene(small(style="solid", outline=True))
+    b = save_svg(scene, tmp_path / "b.svg").read_text()
+    scene.bands = [x for x in scene.bands if not x.extra]
+    a = save_svg(scene, tmp_path / "a.svg").read_text()
+    assert any(x.fill for x in scene.bands) and a.count("<path") == b.count("<path")

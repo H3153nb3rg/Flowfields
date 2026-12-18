@@ -23,7 +23,7 @@ from dataclasses import dataclass
 import numpy as np
 from numba import njit
 
-from .. import noise
+from .. import handdrawn, noise
 from . import ALL, Geometry, Intervals, arc, runs
 from .shapes import FINE_MM, Shape, densify_path, densify_ring, frame, hatch_lines
 
@@ -473,7 +473,7 @@ def layout(p, lines: list[np.ndarray], prior: list | None = None) -> Layout:
     elif cp.lines == "cut" and m:
         # Hand-drawn ends overshoot by up to end_jitter_mm, half of it on
         # average: stop that much earlier, so most lines end inside their cells.
-        lay.keep = _cut(lay, lines, arcs, xs, ys, p.stroke.width_mm / 2 + max(p.hand.end_jitter_mm, 0.0) / 2)
+        lay.keep = _cut(lay, lines, arcs, xs, ys, p.stroke.width_mm / 2 + handdrawn.end_jitter(p.hand) / 2)
     return lay
 
 

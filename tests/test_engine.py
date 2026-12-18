@@ -95,3 +95,20 @@ def test_rdp_keeps_ends_and_drops_collinear_points():
     pts = np.stack([np.linspace(0, 10, 50), np.zeros(50)], axis=1)
     out = rdp(pts, 0.01)
     assert len(out) == 2 and np.allclose(out[0], pts[0]) and np.allclose(out[-1], pts[-1])
+
+
+def test_hand_drawn_toggle_keeps_its_settings():
+    p = small_params(wobble_mm=0.8, tremor_mm=0.05, passes=2, pass_spread_mm=0.1, end_jitter_mm=2)
+    sketched = build_scene(p)
+    p.hand.enabled = False
+    clean = build_scene(p)
+    assert p.hand.wobble_mm == 0.8 and p.hand.passes == 2  # the values stay
+    plain = build_scene(small_params())
+    assert len(clean.lines) == len(plain.lines)
+    assert all(np.array_equal(a, b) for a, b in zip(clean.lines, plain.lines))
+    p.hand.enabled = True
+    again = build_scene(p)
+    assert len(again.lines) == len(sketched.lines) == 2 * len(plain.lines)
+    assert all(np.array_equal(a, b) for a, b in zip(sketched.lines, again.lines))
+    q = Params.from_dict(p.to_dict() | {"hand": p.to_dict()["hand"] | {"enabled": False}})
+    assert not q.hand.enabled and q.hand.wobble_mm == 0.8

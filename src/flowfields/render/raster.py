@@ -42,7 +42,8 @@ def render_region(scene: Scene, dpi: float, x_mm: float, y_mm: float, w: int, h:
     band_paths = [_path(r * k - (ox, oy), close=is_closed(b)) for r, b in zip(rings, scene.bands)]
     above = len(scene.lines) if scene.above is None else scene.above
     stroke_px = max(scene.width_mm_stroke * k, 0.5)
-    pad = stroke_px
+    edges = [getattr(b, "edge_mm", 0.0) * k for b in scene.bands]
+    pad = max([stroke_px] + edges)
 
     if bits == 16:
         color_type, np_type = skia.ColorType.kRGBA_F16Norm_ColorType, np.float16
@@ -63,9 +64,15 @@ def render_region(scene: Scene, dpi: float, x_mm: float, y_mm: float, w: int, h:
                          if len(band_boxes) else [])
         _draw_lines(canvas, paint, paths, scene, [i for i in visible if i < above])
         fill = skia.Paint(AntiAlias=True, Style=skia.Paint.kFill_Style)
+        outline = skia.Paint(paint)  # shape outlines with a width of their own
         for i in visible_bands:
             r, g, b = scene.band_colors[i]
-            p = fill if scene.bands[i].fill else paint
+            band = scene.bands[i]
+            p = fill if band.fill else paint
+            edge = getattr(band, "edge_mm", 0.0)
+            if edge > 0 and not band.fill:
+                p = outline
+                p.setStrokeWidth(max(edge * k, 0.5))
             p.setColor4f(skia.Color4f(float(r), float(g), float(b), float(scene.band_opacity[i])))
             canvas.drawPath(band_paths[i], p)
         _draw_lines(canvas, paint, paths, scene, [i for i in visible if i >= above])

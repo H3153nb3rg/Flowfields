@@ -240,6 +240,13 @@ claim the space first and smaller ones fill the gaps. Turn it on with
   (steps through the palette along each line).
 - `lines`: `around` (lines stop `gap_mm / 2` short of shapes), `under`, or
   `none`.
+- `outline`: a contour of its own around every shape, `outline_mm` wide.
+  On solid shapes it is drawn on top of the fill; on the other styles it
+  replaces the outer ring. `outline_color`: `darker` (a darker shade of the
+  shape), `next` (the next palette colour), `ink` (the colour `outline_ink`)
+  or `background` (a cut-out look). Shapes keep `gap_mm` clear outside the
+  outline. In the mono SVG a solid shape's pen lines already trace its
+  contour, so the outline is not drawn twice.
 - Hand-drawn: wobble and tremor move every outline. Outlines, rings and hatch
   lines also get `passes` (drawn over again) and `end_jitter_mm` (a loop runs
   on past its start, like a closing pen stroke).
@@ -396,7 +403,9 @@ See `presets/*.json`. The main knobs:
 - `stroke.width_mm`, `opacity`, `opacity_jitter`
 - `color.base_hue`, `harmony` (`monochrome`, `analogous`, `complementary`,
   `split_complementary`, `triadic`, `tetradic`), `driver`, `lightness`, `chroma`
-- `hand.*`: all 0 gives clean lines; `wobble_mm`, `tremor_mm`, `passes`,
+- `hand.*`: `enabled: false` (editor: "hand-drawn on") gives clean lines and
+  keeps every value below for when it is switched back on; all 0 also gives
+  clean lines; `wobble_mm`, `tremor_mm`, `passes`,
   `pass_spread_mm`, `end_jitter_mm`, `gap_rate_per_m`
 - `ribbons.*`: see Ribbons above
 - `shapes.*`: see Shapes above

@@ -74,8 +74,10 @@ class Color:
 
 @dataclass
 class HandDrawn:
-    """All zero = clean machine lines."""
+    """All zero = clean machine lines. ``enabled: False`` also gives clean
+    lines but keeps every value, so the look comes back when switched on."""
 
+    enabled: bool = True
     wobble_mm: float = 0.0
     wobble_wavelength_mm: float = 40.0
     tremor_mm: float = 0.0
@@ -141,6 +143,10 @@ class Shapes:
     hatch_mm: float = 0.8  # hatch: spacing of the lines inside
     hatch_deg: float = 45.0  # hatch: angle to the shape's direction
     lines: str = "around"  # the lines: around (stop short of shapes) | under | none
+    outline: bool = False  # draw a contour of its own around every shape
+    outline_mm: float = 0.6  # its width
+    outline_color: str = "darker"  # darker (the shape's colour) | next (palette colour) | ink | background
+    outline_ink: str = "#1c1a17"  # the colour for outline_color "ink"
     plot_fill_mm: float = 0.5  # mono SVG: spacing of the pen lines that fill a solid shape
     seed: int = 6
 

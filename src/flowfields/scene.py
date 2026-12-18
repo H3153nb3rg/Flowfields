@@ -128,9 +128,20 @@ def style_geometry(p: Params, geom: Geometry, pal: np.ndarray, pal_idx: np.ndarr
     if bands and len(pal):
         shift = np.array([b.shift for b in bands], dtype=np.int64)
         band_colors = pal[(pal_idx[band_src] + shift) % len(pal)]
+        _edge_colors(bands, band_colors)
     else:
         band_colors = np.zeros((0, 3))
     return Styled(drawn, src, arcs, above, bands, band_colors, band_src)
+
+
+def _edge_colors(bands: list, cols: np.ndarray) -> None:
+    """Shape outlines: a fixed colour, or a shade of the shape's colour."""
+    for i, b in enumerate(bands):
+        rgb = getattr(b, "edge_rgb", None)
+        if rgb is not None:
+            cols[i] = rgb
+        elif getattr(b, "edge_dark", 1.0) != 1.0:
+            cols[i] = cols[i] * b.edge_dark
 
 
 def style_scene(p: Params, lines: list[np.ndarray], t: dict[str, float] | None = None,

@@ -45,7 +45,7 @@ from . import color, handdrawn, modifiers
 from .field import build_field, sample
 from .modifiers import band_ring, is_closed, reveal_band
 from .params import Params
-from .scene import line_palette, line_styles, style_geometry
+from .scene import _edge_colors, line_palette, line_styles, style_geometry
 from .tracing import run_tracer
 
 
@@ -110,7 +110,7 @@ def plan(p: Params) -> Plan:
     window = max(a.grow_s - a.line_grow_s, 0.0)
     start = np.arange(n) / max(n - 1, 1) * window
     step = vp.tracing.step_mm
-    reach = np.maximum(nb, nf) * step + max(vp.hand.end_jitter_mm, 0.0)  # overshooting ends too
+    reach = np.maximum(nb, nf) * step + handdrawn.end_jitter(vp.hand)  # overshooting ends too
 
     if modifiers.enabled(vp):
         layouts = modifiers.layout(vp, lines)
@@ -212,6 +212,7 @@ def _shapes(pl: Plan, bands: list, keys: np.ndarray, above) -> Shapes:
     if bands:
         shift = np.array([b.shift for b in bands], dtype=np.int64)
         cols = pl.pal[(pl.pal_idx[keys[src]] + shift) % len(pl.pal)]
+        _edge_colors(bands, cols)
     else:
         cols = np.zeros((0, 3))
     return Shapes(bands, cols, src, above)
@@ -378,10 +379,15 @@ def draw(pl: Plan, lines, src, colors, opacity, shapes: Shapes | None = None) ->
     stroke(zip(lines[:above], src[:above]))
     if shapes is not None:
         fill = skia.Paint(AntiAlias=True, Style=skia.Paint.kFill_Style)
+        outline = skia.Paint(paint)  # shape outlines with a width of their own
         for b, (r, g, bl), i in zip(shapes.bands, shapes.colors, shapes.src):
             if opacity[i] <= 0.002:
                 continue
             pt = fill if b.fill else paint
+            edge = getattr(b, "edge_mm", 0.0)
+            if edge > 0 and not b.fill:
+                pt = outline
+                pt.setStrokeWidth(max(edge * k, 0.5))
             pt.setColor4f(skia.Color4f(float(r), float(g), float(bl), float(opacity[i])))
             canvas.drawPath(_path(band_ring(b) * k + (ox, oy), is_closed(b)), pt)
     stroke(zip(lines[above:], src[above:]))

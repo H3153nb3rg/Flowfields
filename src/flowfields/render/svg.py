@@ -92,6 +92,8 @@ def save_svg(scene: Scene, path: str | Path, tolerance_mm: float = 0.02, stroke:
              sort: bool = True) -> Path:
     pen = list(scene.lines)
     for b in scene.bands:
+        if getattr(b, "extra", False):
+            continue  # a filled shape's pen lines already trace its contour
         pen += band_pen_lines(b, scene.plot_fill_mm)
     lines = [rdp(l, tolerance_mm) for l in pen]
     if sort:
