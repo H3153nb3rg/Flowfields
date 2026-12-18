@@ -59,7 +59,7 @@ def keep(lay: Layout, key: int) -> Intervals:
 # ---------- layout ----------
 
 
-def layout(p, lines: list[np.ndarray]) -> Layout:
+def layout(p, lines: list[np.ndarray], prior: list | None = None) -> Layout:
     r = p.ribbons
     _check(r)
     c = p.canvas
@@ -116,6 +116,22 @@ def layout(p, lines: list[np.ndarray]) -> Layout:
             keep_by[i] = [(float(s[a]), float(s[b - 1])) for a, b in runs(free) if b - a >= 2]
     return Layout(pieces, keep_by, default_keep, r.style, r.ends, r.width_noise, r.width_wavelength_mm,
                   r.stripe_mm, r.seed)
+
+
+def footprint(lay: Layout, lines: list[np.ndarray], arcs: list[np.ndarray]):
+    """Centre line and widest half width of every ribbon piece, caps included,
+    so later modifiers can keep clear of the ribbons."""
+    grow = 1 + abs(lay.width_noise)
+    for i, ps in lay.pieces.items():
+        if i >= len(lines):
+            continue
+        for pc in ps:
+            h = pc.half_w * grow
+            ext = h if lay.ends == "round" else 0.0
+            c, cs = cut(lines[i], arcs[i], pc.s0 - ext, pc.s1 + ext)
+            if c is not None:
+                c, cs = _densify(c, cs)
+                yield c, np.full(len(c), h)
 
 
 def _check(r) -> None:

@@ -190,9 +190,64 @@ panel "Ribbons (phase 2)").
   The water drift keeps the spacing of the thin lines, not of the ribbons, so
   wide ribbons can touch or cross later in a long drift.
 
+## Shapes (phase 2)
+
+```bash
+flowfields render presets/shapes.json -o out/shapes.png --dpi 100
+flowfields render presets/shapes_sketch_dark.json -o out/plot.svg
+flowfields render presets/ribbons_beads.json -o out/beads.png --dpi 100
+```
+
+| `shapes` | `shapes_sketch_dark` | `ribbons_beads` |
+| --- | --- | --- |
+| ![shapes](docs/samples/shapes.jpg) | ![sketch dark](docs/samples/shapes_sketch_dark.jpg) | ![beads](docs/samples/ribbons_beads.jpg) |
+
+Detail of `shapes_sketch_dark` at 360 dpi, 100% (hand-drawn outlines, rings and hatching):
+
+![shape detail](docs/samples/shapes_sketch_dark_crop_360dpi.jpg)
+
+The second geometric modifier: circles, squares, triangles, diamonds,
+hexagons and stars strung along the lines like beads, turning with the flow.
+Lines are visited longest first; along each one, shapes are tried at arc
+steps and kept only where they stay `gap_mm` clear of every shape placed
+before (and of ribbons, when those are on too) and inside the margins.
+`passes` repeats this with the largest size halved each time, so big shapes
+claim the space first and smaller ones fill the gaps. Turn it on with
+`shapes.enabled` (preset section `shapes`, editor panel "Shapes (phase 2)").
+
+- `kind`: `circle`, `square`, `triangle`, `diamond`, `hexagon`, `star`, or
+  `mix` (a random kind per shape).
+- `style`: `solid`, `outline`, `concentric` (nested rings `ring_mm` apart),
+  `hatch` (outline with lines `hatch_mm` apart at `hatch_deg` to the shape),
+  or `mix` (a random style per shape).
+- Size: diameter between `size_min_mm` and `size_max_mm`, `size_bias` above
+  1 makes small ones more common. `size_by`: `random`, `noise` (sizes change
+  smoothly across the sheet over `size_noise_mm`) or `along` (big in the
+  middle of a line, small at its ends).
+- Placement: `spacing_mm` between neighbours on a line, `scatter_mm` random
+  sideways offset, `stretch` makes shapes longer along the line (ovals,
+  long diamonds), `share` of lines that carry shapes, `order` of claims.
+- Turn: `rotate` `line` (with the flow, plus `angle_deg`), `fixed` or
+  `random`; `angle_jitter_deg` adds a random turn.
+- `colors`: `line` (the line's colour), `random` palette colour, or `cycle`
+  (steps through the palette along each line).
+- `lines`: `around` (lines stop `gap_mm / 2` short of shapes), `under`, or
+  `none`.
+- Hand-drawn: wobble and tremor move every outline. Outlines, rings and hatch
+  lines also get `passes` (drawn over again) and `end_jitter_mm` (a loop runs
+  on past its start, like a closing pen stroke).
+- With ribbons on, shapes are placed after them and keep clear of them
+  (`ribbons_beads`: dots between Fidenza-style ribbons).
+- Mono SVG: solid shapes are drawn as their outline plus pen hatching
+  `plot_fill_mm` apart, across the shape's direction.
+- MP4: a shape grows in from its centre when its line reaches it, then turns
+  and travels with the line. As with ribbons, the drift keeps the spacing of
+  the lines, not of the shapes, so big shapes can touch or overlap later in a
+  long drift.
+
 ## Pipeline
 
-`params → field → seeding → tracing → modifiers (ribbons) → style → Scene → renderers`
+`params → field → seeding → tracing → modifiers (ribbons, shapes) → style → Scene → renderers`
 
 | Module | What it does |
 | --- | --- |
@@ -206,7 +261,7 @@ panel "Ribbons (phase 2)").
 | `render/svg.py` | Mono SVG in mm, path simplification and plotter ordering |
 | `animate.py` | MP4: grow lines from their seeds, re-integrate them in a drifting field, render frames in parallel, encode with ffmpeg |
 | `water.py` | Water-surface drift: lines as coupled, damped elastic strings with even spacing, fuzz and gap filling |
-| `modifiers/` | Phase 2 stack. A modifier makes a layout once on the traced lines (in arc length along each line), then builds geometry on any version of those lines, so stills and the animation share it. `ribbons.py` is the first one |
+| `modifiers/` | Phase 2 stack. A modifier makes a layout once on the traced lines (in arc length along each line), then builds geometry on any version of those lines, so stills and the animation share it. `ribbons.py`, then `shapes.py`, which keeps clear of the ribbons |
 | `export.py` | Shared export for CLI and UI, writes the parameters next to the file |
 | `ui/` | Dear PyGui editor: `schema.py` maps controls to parameters, `worker.py` keeps only the newest redraw, `preview.py` fits the sheet and renders 100% details |
 
@@ -223,6 +278,7 @@ See `presets/*.json`. The main knobs:
 - `hand.*`: all 0 gives clean lines; `wobble_mm`, `tremor_mm`, `passes`,
   `pass_spread_mm`, `end_jitter_mm`, `gap_rate_per_m`
 - `ribbons.*`: see Ribbons above
+- `shapes.*`: see Shapes above
 
 ## Tests
 
@@ -238,5 +294,5 @@ pytest
 4. Print extras: crop marks, soft proofing
 5. Plotter: per-colour layers
 6. Animation: growing lines, then a drifting field, MP4 export
-7. Phase 2: geometric modifiers. Ribbons first (this version); next shapes
-   along lines, crossings and hatching, cells, packing, quantise
+7. Phase 2: geometric modifiers. Ribbons, then shapes along lines with
+   packing (this version); next crossings and hatching, cells, quantise

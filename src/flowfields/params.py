@@ -114,6 +114,38 @@ class Ribbons:
 
 
 @dataclass
+class Shapes:
+    """Phase 2: geometric shapes strung along the lines, without overlaps.
+    Big shapes claim space first, later passes fill gaps with smaller ones."""
+
+    enabled: bool = False
+    kind: str = "mix"  # circle | square | triangle | diamond | hexagon | star | mix
+    style: str = "solid"  # solid | outline | concentric | hatch | mix
+    size_min_mm: float = 3.0  # diameter
+    size_max_mm: float = 16.0
+    size_bias: float = 2.0  # >1: more small shapes than big ones
+    size_by: str = "random"  # random | noise (smooth across the sheet) | along (big mid-line, small at the ends)
+    size_noise_mm: float = 160.0  # wavelength of the size noise
+    passes: int = 3  # each pass halves the largest size and fills the gaps
+    stretch: float = 1.0  # length along the line / width across it
+    spacing_mm: float = 1.5  # extra room between neighbours on a line
+    gap_mm: float = 1.2  # free space between any two shapes
+    scatter_mm: float = 0.0  # random sideways offset from the line
+    rotate: str = "line"  # line: turn with the line | fixed | random
+    angle_deg: float = 0.0  # added turn (line) or the angle (fixed)
+    angle_jitter_deg: float = 0.0
+    share: float = 1.0  # fraction of lines that carry shapes
+    order: str = "longest"  # longest | random: which lines claim space first
+    colors: str = "random"  # line: the line's colour | random palette colour | cycle along the line
+    ring_mm: float = 1.2  # concentric: spacing of the rings
+    hatch_mm: float = 0.8  # hatch: spacing of the lines inside
+    hatch_deg: float = 45.0  # hatch: angle to the shape's direction
+    lines: str = "around"  # the lines: around (stop short of shapes) | under | none
+    plot_fill_mm: float = 0.5  # mono SVG: spacing of the pen lines that fill a solid shape
+    seed: int = 6
+
+
+@dataclass
 class Animation:
     """MP4 export: the lines grow, then the field drifts along the noise z axis."""
 
@@ -150,6 +182,7 @@ class Params:
     color: Color = dc_field(default_factory=Color)
     hand: HandDrawn = dc_field(default_factory=HandDrawn)
     ribbons: Ribbons = dc_field(default_factory=Ribbons)
+    shapes: Shapes = dc_field(default_factory=Shapes)
     animation: Animation = dc_field(default_factory=Animation)
 
     def to_dict(self) -> dict[str, Any]:

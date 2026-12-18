@@ -9,6 +9,7 @@ from typing import Any
 
 from ..color import HARMONIES
 from ..modifiers import ribbons as rb
+from ..modifiers import shapes as sh
 from ..params import Params
 
 SEEDING_MODES = ["streamline", "poisson", "random", "grid"]
@@ -137,6 +138,39 @@ SECTIONS: list[tuple[str, list[Control]]] = [
         F("ribbons.plot_fill_mm", "plotter fill mm", 0.1, 5, "%.2f",
           tip="Mono SVG: spacing of the pen lines that fill a ribbon."),
         Control("ribbons.seed", "ribbon seed", "seed"),
+    ]),
+    ("Shapes (phase 2)", [
+        Control("shapes.enabled", "shapes on", "bool", tip="String geometric shapes along the lines, without overlaps."),
+        Control("shapes.kind", "kind", "choice", choices=sh.KINDS + ("mix",), tip="mix: a random kind per shape."),
+        Control("shapes.style", "style", "choice", choices=sh.STYLES + ("mix",),
+                tip="solid, outline, concentric rings, hatched, or mix: a random style per shape."),
+        F("shapes.size_min_mm", "size from mm", 0.5, 40, "%.1f"),
+        F("shapes.size_max_mm", "size to mm", 0.5, 80, "%.1f"),
+        F("shapes.size_bias", "size bias", 0.2, 6, "%.1f", tip="Above 1: more small shapes than big ones."),
+        Control("shapes.size_by", "size by", "choice", choices=sh.SIZE_BY,
+                tip="random; noise: sizes change smoothly across the sheet; along: big mid-line, small at the ends."),
+        F("shapes.size_noise_mm", "size noise wavelength mm", 20, 800, "%.0f"),
+        I("shapes.passes", "fill passes", 1, 6, tip="Each pass halves the largest size and fills the gaps left."),
+        F("shapes.stretch", "stretch along line", 0.3, 4, "%.2f"),
+        F("shapes.spacing_mm", "spacing on a line mm", 0, 40, "%.1f"),
+        F("shapes.gap_mm", "gap mm", 0, 20, "%.1f", tip="Free space between any two shapes (and ribbons)."),
+        F("shapes.scatter_mm", "scatter mm", 0, 20, "%.1f", tip="Random sideways offset from the line."),
+        Control("shapes.rotate", "turn", "choice", choices=sh.ROTATE,
+                tip="line: turn with the flow. fixed: all at one angle. random."),
+        F("shapes.angle_deg", "angle deg", -180, 180, "%.0f"),
+        F("shapes.angle_jitter_deg", "angle jitter deg", 0, 180, "%.0f"),
+        F("shapes.share", "share of lines", 0, 1, "%.2f", tip="Fraction of lines that carry shapes."),
+        Control("shapes.order", "first claim", "choice", choices=sh.ORDERS),
+        Control("shapes.colors", "colours", "choice", choices=sh.COLORS,
+                tip="line: the line's colour. random: any palette colour. cycle: steps through the palette."),
+        F("shapes.ring_mm", "ring spacing mm", 0.2, 10, "%.2f", tip="concentric: distance between rings."),
+        F("shapes.hatch_mm", "hatch spacing mm", 0.2, 10, "%.2f"),
+        F("shapes.hatch_deg", "hatch angle deg", -90, 90, "%.0f"),
+        Control("shapes.lines", "lines", "choice", choices=sh.LINES,
+                tip="around: lines stop short of shapes. under: lines run beneath. none: shapes only."),
+        F("shapes.plot_fill_mm", "plotter fill mm", 0.1, 5, "%.2f",
+          tip="Mono SVG: spacing of the pen lines that fill a solid shape."),
+        Control("shapes.seed", "shape seed", "seed"),
     ]),
     ("Animation (MP4)", [
         I("animation.width_px", "width px", 320, 3840),

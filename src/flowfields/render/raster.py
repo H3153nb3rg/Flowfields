@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import skia
 
-from ..modifiers import band_ring
+from ..modifiers import band_ring, is_closed
 from ..scene import Scene
 
 MM_PER_INCH = 25.4
@@ -39,7 +39,7 @@ def render_region(scene: Scene, dpi: float, x_mm: float, y_mm: float, w: int, h:
     paths = [_path(l * k - (ox, oy)) for l in scene.lines]
     rings = [band_ring(b) for b in scene.bands]
     band_boxes = np.array([[r[:, 1].min(), r[:, 1].max()] for r in rings]) * k - oy if rings else np.zeros((0, 2))
-    band_paths = [_path(r * k - (ox, oy), close=True) for r in rings]
+    band_paths = [_path(r * k - (ox, oy), close=is_closed(b)) for r, b in zip(rings, scene.bands)]
     above = len(scene.lines) if scene.above is None else scene.above
     stroke_px = max(scene.width_mm_stroke * k, 0.5)
     pad = stroke_px

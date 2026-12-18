@@ -12,6 +12,10 @@ A modifier works in two steps, so that stills and the animation share it:
 Each layout also says which stretches of each line stay plain lines. The
 stack keeps a stretch only where every modifier keeps it.
 
+Later modifiers get the earlier layouts, so shapes keep clear of ribbons.
+Filled or outlined geometry goes in ``Geometry.bands``: ribbon ``Band``s and
+``shapes.Shape``s, drawn in that order between the lines.
+
 To add a modifier: write a module with ``enabled``, ``layout`` and
 ``realize``, a parameter section in params.py, controls in ui/schema.py, and
 list it in ``MODIFIERS`` below."""
@@ -57,9 +61,9 @@ class Geometry:
 
 
 def _modules():
-    from . import ribbons
+    from . import ribbons, shapes
 
-    return [ribbons]
+    return [ribbons, shapes]
 
 
 def enabled(p) -> list:
@@ -68,9 +72,9 @@ def enabled(p) -> list:
 
 def layout(p, lines: list[np.ndarray]) -> list:
     """Layouts of every active modifier, in stack order."""
-    out = []
+    out: list = []
     for m in enabled(p):
-        out.append((m, m.layout(p, lines)))
+        out.append((m, m.layout(p, lines, list(out))))  # later modifiers see the earlier layouts
     return out
 
 
@@ -167,9 +171,18 @@ def _intersect(x: Intervals, y: Intervals) -> Intervals:
     return out
 
 
-def band_ring(b: Band, cap_points: int | None = None) -> np.ndarray:
+def is_closed(b) -> bool:
+    """Whether a band or shape outline is a closed ring (an open one is a
+    stroke, such as a hatch line)."""
+    return getattr(b, "closed", True)
+
+
+def band_ring(b, cap_points: int | None = None) -> np.ndarray:
     """Closed outline: left edge, end cap, right edge backwards, start cap.
-    Round caps get about one point per 0.2 mm of arc."""
+    Round caps get about one point per 0.2 mm of arc. For a shape: its ring,
+    with the first point repeated at the end if it is closed."""
+    if not isinstance(b, Band):
+        return np.vstack([b.ring, b.ring[:1]]) if b.closed else b.ring
     if cap_points is None:
         r = max(np.linalg.norm(b.left[0] - b.right[0]), np.linalg.norm(b.left[-1] - b.right[-1])) / 2
         cap_points = int(np.clip(np.pi * r / 0.2, 8, 200))
@@ -210,8 +223,20 @@ def _cap(p: np.ndarray, q: np.ndarray, out_dir: np.ndarray, kind: str, n: int) -
     return c + np.hstack([v[0] * cos - v[1] * sin, v[0] * sin + v[1] * cos])
 
 
-def reveal_band(b: Band, seed_s: float, r: float) -> Band | None:
-    """The part of a band within arc distance r of the seed (for growing)."""
+def reveal_band(b, seed_s: float, r: float):
+    """The part of a band within arc distance r of the seed (for growing).
+    A shape grows from its centre once r reaches it, to full size when r has
+    moved on by its diameter."""
+    if not isinstance(b, Band):
+        f = (r - abs(b.s - seed_s)) / max(2 * b.radius, 1e-6)
+        if f <= 0:
+            return None
+        if f >= 1:
+            return b
+        from dataclasses import replace
+
+        f = 1 - (1 - f) ** 3
+        return replace(b, ring=b.center + (b.ring - b.center) * f)
     lo, hi = seed_s - r, seed_s + r
     if b.s[-1] <= lo or b.s[0] >= hi:
         return None
