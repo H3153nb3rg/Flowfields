@@ -14,8 +14,8 @@ stack keeps a stretch only where every modifier keeps it.
 
 Later modifiers get the earlier layouts, so shapes keep clear of ribbons.
 Filled or outlined geometry goes in ``Geometry.bands``: Voronoi cells and
-shapes as ``shapes.Shape``s, ribbons as ``Band``s, drawn in stack order
-(cells, ribbons, shapes) between the lines. Cells can put the plain lines
+shapes, crossings as ``shapes.Shape``s, ribbons as ``Band``s, drawn in
+stack order (cells, crossings, ribbons, shapes) between the lines. Cells can put the plain lines
 on top of every band (their layout's ``over``).
 
 To add a modifier: write a module with ``enabled``, ``layout`` and
@@ -63,9 +63,10 @@ class Geometry:
 
 
 def _modules():
-    from . import cells, ribbons, shapes
+    from . import cells, crossings, ribbons, shapes
 
-    return [cells, ribbons, shapes]  # cells first: they sit below ribbons and shapes
+    # Cells first: they sit below everything. Crossings next, below ribbons and shapes.
+    return [cells, crossings, ribbons, shapes]
 
 
 def enabled(p) -> list:

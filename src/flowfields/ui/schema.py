@@ -9,6 +9,7 @@ from typing import Any
 
 from ..color import HARMONIES
 from ..modifiers import cells as ce
+from ..modifiers import crossings as cr
 from ..modifiers import ribbons as rb
 from ..modifiers import shapes as sh
 from ..params import Params
@@ -201,6 +202,43 @@ SECTIONS: list[tuple[str, list[Control]]] = [
         F("cells.plot_fill_mm", "plotter fill mm", 0.1, 5, "%.2f",
           tip="Mono SVG: spacing of the pen lines that fill a solid cell."),
         Control("cells.seed", "cell seed", "seed"),
+    ]),
+    ("Crossings and hatching (phase 2)", [
+        Control("crossings.enabled", "crossings on", "bool",
+                tip="Lines from a second flowfield across the main lines, with marks and hatching."),
+        Control("crossings.same_field", "same noise, turned", "bool",
+                tip="On: the main field turned by the angle below (90: a woven net). Off: a new noise."),
+        Control("crossings.field_seed", "second field seed", "seed", tip="Used when 'same noise' is off."),
+        F("crossings.turn_deg", "turn deg", -180, 180, "%.0f", tip="Turns the second field against the main one."),
+        F("crossings.noise_scale_mm", "noise scale mm", 0, 800, "%.0f", tip="0: as the main field."),
+        F("crossings.separation_mm", "cross line spacing mm", 1, 60, "%.1f"),
+        F("crossings.min_length_mm", "cross line min length mm", 1, 300, "%.0f"),
+        F("crossings.share", "share of cross lines drawn", 0, 1, "%.2f",
+          tip="0: no cross lines, only marks and fills show them."),
+        Control("crossings.colors", "colours", "choice", choices=cr.COLORS,
+                tip="Cross lines and fills. line: the main line's colour. cross: one per cross line. "
+                    "contrast: half the palette away."),
+        Control("crossings.marks", "marks", "choice", choices=("none",) + cr.KINDS + ("mix",),
+                tip="Shapes at the crossings."),
+        Control("crossings.mark_style", "mark style", "choice", choices=cr.MARK_STYLES + ("mix",)),
+        F("crossings.mark_size_min_mm", "mark size from mm", 0.2, 20, "%.1f"),
+        F("crossings.mark_size_max_mm", "mark size to mm", 0.2, 30, "%.1f"),
+        F("crossings.mark_share", "share of crossings marked", 0, 1, "%.2f"),
+        F("crossings.mark_gap_mm", "mark gap mm", 0, 20, "%.1f", tip="Free space between marks."),
+        Control("crossings.mark_colors", "mark colours", "choice", choices=cr.MARK_COLORS),
+        Control("crossings.fill", "fill", "choice", choices=("none",) + cr.FILLS + ("mix",),
+                tip="Patches between two main and two cross lines: hatch, cross(-hatch), solid."),
+        F("crossings.fill_share", "share of patches filled", 0, 1, "%.2f"),
+        Control("crossings.fill_pattern", "fill pattern", "choice", choices=cr.PATTERNS,
+                tip="checker: alternate patches, like a woven net."),
+        F("crossings.fill_inset_mm", "fill inset mm", 0, 5, "%.2f", tip="Free space between a fill and its lines."),
+        F("crossings.hatch_mm", "hatch spacing mm", 0.2, 10, "%.2f"),
+        F("crossings.hatch_deg", "hatch angle deg", -90, 90, "%.0f", tip="Angle to the main line."),
+        Control("crossings.lines", "lines", "choice", choices=cr.LINES,
+                tip="around: lines break at marks. through: they run on. none: main lines left out."),
+        F("crossings.plot_fill_mm", "plotter fill mm", 0.1, 5, "%.2f",
+          tip="Mono SVG: spacing of the pen lines that fill solid patches and marks."),
+        Control("crossings.seed", "crossings seed", "seed"),
     ]),
     ("Animation (MP4)", [
         I("animation.width_px", "width px", 320, 3840),

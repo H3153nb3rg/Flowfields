@@ -19,7 +19,7 @@ Colours and opacities are fixed per line. Hand-drawn character draws its
 random numbers per line, so wobble and pen lifts move with the line rather
 than flicker.
 
-Phase 2 modifiers (cells, ribbons, shapes) are laid out once on the traced lines and
+Phase 2 modifiers (cells, crossings, ribbons, shapes) are laid out once on the traced lines and
 rebuilt on the moving lines in every frame, so a ribbon grows with its line
 and then rides it on the water, and a shape grows in when its line reaches
 it and then turns and travels with the line."""

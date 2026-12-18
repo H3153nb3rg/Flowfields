@@ -310,9 +310,65 @@ Delaunay (phase 2)").
   breathe with the drift. When the water drift fades a line out, its cells
   go with it and the neighbours close the space.
 
+## Crossings and hatching (phase 2)
+
+```bash
+flowfields render presets/crossings.json -o out/crossings.png --dpi 100
+flowfields render presets/crossings_hatch_dark.json -o out/plot.svg
+flowfields animate presets/crossings.json -o out/crossings.mp4
+```
+
+| `crossings` | `crossings_hatch_dark` |
+| --- | --- |
+| ![crossings](docs/samples/crossings.jpg) | ![crossings hatch dark](docs/samples/crossings_hatch_dark.jpg) |
+
+Details at 360 dpi, 100% (marks at the crossings, checkered hatching; a
+second noise with hatched, cross-hatched and solid patches):
+
+![crossings detail](docs/samples/crossings_crop_360dpi.jpg)
+![crossings hatch detail](docs/samples/crossings_hatch_dark_crop_360dpi.jpg)
+
+The fourth geometric modifier traces a second flowfield and runs its lines
+across the main lines. Turn it on with `crossings.enabled` (preset section
+`crossings`, editor panel "Crossings and hatching (phase 2)").
+
+- The second field: with `same_field` on (default) it is the main noise
+  turned by `turn_deg`; at 90 the cross lines meet the main lines at right
+  angles everywhere, a woven net. With `same_field` off it is a new noise
+  (`field_seed`, optionally its own `noise_scale_mm`), so lines cross at
+  every angle. `separation_mm` spaces the cross lines; `share` of them is
+  drawn (0: none, so only marks and fills show where they run).
+- Marks at the crossings: `marks` (`none`, a shape kind or `mix`),
+  `mark_style` (`solid`, `outline`, `mix`), sizes `mark_size_min_mm` to
+  `mark_size_max_mm`, `mark_share` of crossings, `mark_gap_mm` between
+  marks, `mark_colors`. Marks turn with the main line.
+- Fills: the patches between two neighbouring main lines and two
+  neighbouring cross lines. `fill` `hatch`, `cross` (cross-hatch), `solid` or
+  `mix`; `fill_share` of the patches; `fill_pattern` `checker` (neighbouring
+  patches alternate, like a weave) or `random`; `fill_inset_mm` keeps fills
+  clear of the lines; `hatch_mm` and `hatch_deg` (to the main line).
+- `colors` for cross lines and fills: `line` (the main line's colour),
+  `cross` (one palette colour per cross line) or `contrast` (half the
+  palette away from the main line's colour).
+- `lines`: `around` (main and cross lines break at marks), `through`, or
+  `none` (main lines left out, the cross structure carries the picture).
+- Hand-drawn: a cross line is drawn in pieces from crossing to crossing, but
+  its wobble runs on along the whole line, so the pieces join up; only the
+  cross line's own ends get sketchy ends. Hatch strokes keep their ends, so
+  they stay inside their patch.
+- Crossings sit above cells and below ribbons and shapes, which ignore them.
+- Mono SVG: hatching is pen lines already; solid patches and marks are
+  filled with pen lines `plot_fill_mm` apart.
+- MP4: every crossing rides its main line, and each cross line piece is
+  bent so its ends stay on the moving crossings, so the net grows in with
+  the main lines (pieces grow out of the earlier line) and then sways with
+  the water. Patches are rebuilt from the moving lines every frame. A frame
+  of the `crossings` preset takes a few seconds per core, so a 30 s video
+  renders in about 20 minutes on 4 cores.
+
 ## Pipeline
 
-`params → field → seeding → tracing → modifiers (cells, ribbons, shapes) → style → Scene → renderers`
+`params → field → seeding → tracing → modifiers (cells, crossings, ribbons, shapes) → style → Scene → renderers`
 
 | Module | What it does |
 | --- | --- |
@@ -326,7 +382,7 @@ Delaunay (phase 2)").
 | `render/svg.py` | Mono SVG in mm, path simplification and plotter ordering |
 | `animate.py` | MP4: grow lines from their seeds, re-integrate them in a drifting field, render frames in parallel, encode with ffmpeg |
 | `water.py` | Water-surface drift: lines as coupled, damped elastic strings with even spacing, fuzz and gap filling |
-| `modifiers/` | Phase 2 stack. A modifier makes a layout once on the traced lines (in arc length along each line), then builds geometry on any version of those lines, so stills and the animation share it. `cells.py` (Voronoi cells or Delaunay triangles, drawn below the rest), `ribbons.py`, then `shapes.py`, which keeps clear of the ribbons |
+| `modifiers/` | Phase 2 stack. A modifier makes a layout once on the traced lines (in arc length along each line), then builds geometry on any version of those lines, so stills and the animation share it. `cells.py` (Voronoi cells or Delaunay triangles, drawn below the rest), `crossings.py` (a second field's lines, marks and hatching), `ribbons.py`, then `shapes.py`, which keeps clear of the ribbons |
 | `export.py` | Shared export for CLI and UI, writes the parameters next to the file |
 | `ui/` | Dear PyGui editor: `schema.py` maps controls to parameters, `worker.py` keeps only the newest redraw, `preview.py` fits the sheet and renders 100% details |
 
@@ -345,6 +401,7 @@ See `presets/*.json`. The main knobs:
 - `ribbons.*`: see Ribbons above
 - `shapes.*`: see Shapes above
 - `cells.*`: see Cells above
+- `crossings.*`: see Crossings above
 
 ## Tests
 

@@ -173,6 +173,38 @@ class Cells:
 
 
 @dataclass
+class Crossings:
+    """Phase 2: lines from a second flowfield across the main lines, with
+    marks at the crossings and hatching or fills between them."""
+
+    enabled: bool = False
+    same_field: bool = True  # the main noise, turned by turn_deg | False: a new noise (field_seed)
+    field_seed: int = 12
+    turn_deg: float = 90.0  # 90: cross lines meet the main lines at right angles
+    noise_scale_mm: float = 0.0  # 0: as the main field
+    separation_mm: float = 8.0  # spacing of the cross lines
+    min_length_mm: float = 20.0
+    share: float = 1.0  # fraction of cross lines drawn (marks and fills use them all)
+    colors: str = "contrast"  # cross lines and fills: line (the main line's colour) | cross (one per cross line) | contrast
+    marks: str = "none"  # none | circle | square | triangle | diamond | hexagon | star | mix
+    mark_style: str = "solid"  # solid | outline | mix
+    mark_size_min_mm: float = 1.6
+    mark_size_max_mm: float = 2.6
+    mark_share: float = 1.0  # fraction of crossings that may get a mark
+    mark_gap_mm: float = 1.0  # free space between marks
+    mark_colors: str = "line"  # line | cross | contrast | random
+    fill: str = "none"  # patches between the lines: none | hatch | cross (cross-hatch) | solid | mix
+    fill_share: float = 0.5  # fraction of patches filled
+    fill_pattern: str = "checker"  # random | checker
+    fill_inset_mm: float = 0.5  # free space between a fill and the lines around it
+    hatch_mm: float = 0.7  # hatch spacing
+    hatch_deg: float = 45.0  # hatch angle to the main line
+    lines: str = "around"  # main and cross lines: around (break at marks) | through | none (main lines left out)
+    plot_fill_mm: float = 0.4  # mono SVG: spacing of the pen lines that fill solid patches and marks
+    seed: int = 8
+
+
+@dataclass
 class Animation:
     """MP4 export: the lines grow, then the field drifts along the noise z axis."""
 
@@ -211,6 +243,7 @@ class Params:
     ribbons: Ribbons = dc_field(default_factory=Ribbons)
     shapes: Shapes = dc_field(default_factory=Shapes)
     cells: Cells = dc_field(default_factory=Cells)
+    crossings: Crossings = dc_field(default_factory=Crossings)
     animation: Animation = dc_field(default_factory=Animation)
 
     def to_dict(self) -> dict[str, Any]:
