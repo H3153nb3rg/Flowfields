@@ -175,7 +175,7 @@ SECTIONS: list[tuple[str, list[Control]]] = [
         F("paper.mottle_mm", "mottle size mm", 2, 200, "%.0f"),
         Control("paper.seed", "paper seed", "seed"),
     ]),
-    ("Ribbons (phase 2)", [
+    ("Ribbons", [
         Control("ribbons.enabled", "ribbons on", "bool", tip="Turn lines into bands of varying width."),
         Control("ribbons.style", "style", "choice", choices=rb.STYLES,
                 tip="solid bands, segmented blocks of colour, outline only, or stripes of parallel lines."),
@@ -199,7 +199,7 @@ SECTIONS: list[tuple[str, list[Control]]] = [
           tip="Mono SVG: spacing of the pen lines that fill a ribbon."),
         Control("ribbons.seed", "ribbon seed", "seed"),
     ]),
-    ("Shapes (phase 2)", [
+    ("Shapes", [
         Control("shapes.enabled", "shapes on", "bool", tip="String geometric shapes along the lines, without overlaps."),
         Control("shapes.kind", "kind", "choice", choices=sh.KINDS + ("mix",), tip="mix: a random kind per shape."),
         Control("shapes.style", "style", "choice", choices=sh.STYLES + ("mix",),
@@ -238,7 +238,7 @@ SECTIONS: list[tuple[str, list[Control]]] = [
           tip="Mono SVG: spacing of the pen lines that fill a solid shape."),
         Control("shapes.seed", "shape seed", "seed"),
     ]),
-    ("Cells: Voronoi, Delaunay (phase 2)", [
+    ("Cells: Voronoi, Delaunay", [
         Control("cells.enabled", "cells on", "bool",
                 tip="Split the sheet into Voronoi cells around seed points on the lines."),
         Control("cells.kind", "kind", "choice", choices=ce.KINDS,
@@ -267,7 +267,7 @@ SECTIONS: list[tuple[str, list[Control]]] = [
           tip="Mono SVG: spacing of the pen lines that fill a solid cell."),
         Control("cells.seed", "cell seed", "seed"),
     ]),
-    ("Quantise: set angles (phase 2)", [
+    ("Quantise: set angles", [
         Control("quantise.enabled", "quantise on", "bool",
                 tip="Snap the lines to a few directions. Runs first: other modifiers use the snapped lines."),
         F("quantise.angle_deg", "angle step deg", 5, 180, "%.0f", tip="45: eight directions. 60: six. 90: four."),
@@ -279,7 +279,7 @@ SECTIONS: list[tuple[str, list[Control]]] = [
         F("quantise.share", "share of lines", 0, 1, "%.2f", tip="The other lines keep their curves."),
         Control("quantise.seed", "quantise seed", "seed"),
     ]),
-    ("Crossings and hatching (phase 2)", [
+    ("Crossings and hatching", [
         Control("crossings.enabled", "crossings on", "bool",
                 tip="Lines from a second flowfield across the main lines, with marks and hatching."),
         Control("crossings.same_field", "same noise, turned", "bool",

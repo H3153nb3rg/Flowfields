@@ -520,7 +520,7 @@ class App:
                     self._build_top()
                     for title, controls in SECTIONS:
                         with dpg.collapsing_header(label=title, default_open=title in (
-                                "Field", "Composed field", "Seeding & tracing", "Ribbons (phase 2)")
+                                "Field", "Composed field", "Seeding & tracing", "Ribbons")
                                 or (title == "Image map" and bool(self.params.image.path))):
                             if title == "Canvas":
                                 with dpg.group(horizontal=True):
