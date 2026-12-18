@@ -22,6 +22,7 @@ import numpy as np
 
 from ..color import hex_to_rgb, palette, rgb_to_hex
 from ..export import export
+from ..image import swatches
 from ..params import Feature, Params
 from ..render.raster import MM_PER_INCH
 from ..scene import build_scene
@@ -194,9 +195,16 @@ class App:
         dpg.set_value("preset_combo", self.name)
         self.say(f"Saved {path}")
 
+    def on_image_path(self, path: str) -> None:
+        c = next(c for c in CONTROLS if c.kind == "path")
+        self.set_params(set_value(self.params, c, path), c.key)
+        dpg.set_value(_tag(c), get_value(self.params, c))
+
     def on_file_dialog(self, sender, app_data, mode: str):
         path = Path(app_data["file_path_name"])
-        if mode == "open":
+        if mode == "image":
+            self.on_image_path(str(path))
+        elif mode == "open":
             self.open_preset(path)
         else:
             self.save_preset(path)
@@ -265,7 +273,10 @@ class App:
 
     def update_swatches(self) -> None:
         dpg.delete_item("swatches", children_only=True)
-        cols = palette(self.params.color)
+        try:
+            cols = swatches(self.params)  # the picture's palette when it gives the colours
+        except (OSError, ValueError):
+            cols = palette(self.params.color)
         w = (CONTROLS_W - 40) / max(1, len(cols))
         for i, rgb in enumerate(cols):
             c = [int(v * 255) for v in rgb] + [255]
@@ -492,6 +503,10 @@ class App:
                                  default_path=str(self.preset_dir), callback=self.on_file_dialog, user_data=mode,
                                  default_filename=self.name if mode == "save" else ""):
                 dpg.add_file_extension(".json")
+        with dpg.file_dialog(directory_selector=False, show=False, tag="dlg_image", width=700, height=450,
+                             callback=self.on_file_dialog, user_data="image"):
+            dpg.add_file_extension("Pictures (*.png *.jpg *.jpeg *.tif *.tiff *.webp *.bmp){.png,.jpg,.jpeg,.tif,.tiff,.webp,.bmp}")
+            dpg.add_file_extension(".*")
 
         with dpg.window(tag="main"):
             with dpg.group(horizontal=True):
@@ -499,7 +514,8 @@ class App:
                     self._build_top()
                     for title, controls in SECTIONS:
                         with dpg.collapsing_header(label=title, default_open=title in (
-                                "Field", "Composed field", "Seeding & tracing", "Ribbons (phase 2)")):
+                                "Field", "Composed field", "Seeding & tracing", "Ribbons (phase 2)")
+                                or (title == "Image map" and bool(self.params.image.path))):
                             if title == "Canvas":
                                 with dpg.group(horizontal=True):
                                     dpg.add_combo(["custom", *PAPER], tag="paper", width=120,
@@ -580,6 +596,11 @@ class App:
             with dpg.group(horizontal=True):
                 dpg.add_input_int(default_value=v, width=150, step=1, **kw)
                 dpg.add_button(label="new", callback=self.new_seed, user_data=c)
+        elif c.kind == "path":
+            with dpg.group(horizontal=True):
+                dpg.add_input_text(default_value=v, width=170, on_enter=True, hint="none", **kw)
+                dpg.add_button(label="...", callback=lambda: dpg.show_item("dlg_image"))
+                dpg.add_button(label="x", callback=lambda: self.on_image_path(""))
         if c.tip:
             with dpg.tooltip(_tag(c)):
                 dpg.add_text(c.tip)

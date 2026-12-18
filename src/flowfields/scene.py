@@ -10,7 +10,7 @@ from dataclasses import astuple, dataclass, field
 
 import numpy as np
 
-from . import color, handdrawn, modifiers
+from . import color, handdrawn, image, modifiers
 from .field import build_field
 from .modifiers import Band, Geometry
 from .params import Params
@@ -44,7 +44,7 @@ def build_scene(p: Params) -> Scene:
 def modifier_key(p: Params) -> tuple:
     """Everything the modifier stack depends on besides the traced lines."""
     return (astuple(p.ribbons), astuple(p.shapes), astuple(p.cells), astuple(p.crossings),
-            astuple(p.color), p.stroke.width_mm)  # colour: crossings shift to fixed palette colours
+            astuple(p.color), astuple(p.image), image.key(p), p.stroke.width_mm)  # colour: crossings shift to fixed palette colours
 
 
 def modify(p: Params, lines: list[np.ndarray], t: dict[str, float] | None = None) -> Geometry:
@@ -62,7 +62,8 @@ def geometry_key(p: Params) -> tuple:
     """Everything the traced lines depend on. Colour, stroke and hand-drawn
     settings are applied afterwards, so changing only those skips tracing."""
     return (p.canvas.width_mm, p.canvas.height_mm, p.canvas.margin_mm,
-            astuple(p.field), astuple(p.seeding), astuple(p.tracing))
+            astuple(p.field), astuple(p.seeding), astuple(p.tracing), astuple(p.image), image.key(p),
+            astuple(p.color) if image.active(p) else ())  # map colours split lines by palette
 
 
 def trace_lines(p: Params, t: dict[str, float] | None = None) -> list[np.ndarray]:
@@ -72,18 +73,26 @@ def trace_lines(p: Params, t: dict[str, float] | None = None) -> list[np.ndarray
     t["field"] = time.perf_counter() - t0
 
     t0 = time.perf_counter()
-    lines = trace_all(fld, p.canvas, p.seeding, p.tracing)
+    lines = trace_all(fld, p.canvas, p.seeding, p.tracing, image.trace_maps(p))
     t["tracing"] = time.perf_counter() - t0
     return lines
 
 
 def line_palette(p: Params, lines: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """The palette (K, 3), each traced line's palette index (N,) and opacity (N,)."""
-    pal = np.array(color.palette(p.color))
-    idx = color.assign(lines, p.color, p.canvas.width_mm, p.canvas.height_mm)
+    pal, idx = line_colors(p, lines)
     rng = np.random.default_rng(p.color.seed + 2)
     op = np.clip(p.stroke.opacity + rng.normal(0, p.stroke.opacity_jitter, len(lines)), 0.05, 1.0)
     return pal, idx, op
+
+
+def line_colors(p: Params, lines: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
+    """The palette (K, 3) and each line's palette index: from the picture, or
+    the harmonic palette and the colour driver."""
+    got = image.line_colors(p, lines)
+    if got is not None:
+        return got
+    return np.array(color.palette(p.color)), color.assign(lines, p.color, p.canvas.width_mm, p.canvas.height_mm)
 
 
 def line_styles(p: Params, lines: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray]:

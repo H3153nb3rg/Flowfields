@@ -91,3 +91,26 @@ def assign(lines: list[np.ndarray], c: Color, width_mm: float, height_mm: float)
     # A little randomness so bands of colour have soft edges.
     v = np.clip(v + rng.normal(0, 0.08, len(v)), 0, 0.9999)
     return (v * n).astype(np.int64)
+
+
+def srgb_to_oklab(rgb: np.ndarray) -> np.ndarray:
+    """Gamma-encoded sRGB (..., 3) in 0..1 -> OKLab (..., 3)."""
+    c = np.asarray(rgb, dtype=np.float64)
+    lin = np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+    r, g, b = lin[..., 0], lin[..., 1], lin[..., 2]
+    l = np.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+    m = np.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+    s = np.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+    return np.stack([
+        0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+        1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+        0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
+    ], axis=-1)
+
+
+def oklab_to_srgb(lab: np.ndarray) -> np.ndarray:
+    """OKLab (..., 3) -> gamma-encoded sRGB (..., 3), clipped to 0..1."""
+    lab = np.asarray(lab, dtype=np.float64)
+    r, g, b = _oklab_to_linear_srgb(lab[..., 0], lab[..., 1], lab[..., 2])
+    lin = np.clip(np.stack([r, g, b], axis=-1), 0.0, 1.0)
+    return np.where(lin <= 0.0031308, 12.92 * lin, 1.055 * lin ** (1 / 2.4) - 0.055)

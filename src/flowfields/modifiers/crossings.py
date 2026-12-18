@@ -29,7 +29,6 @@ from dataclasses import dataclass
 import numpy as np
 from numba import njit
 
-from .. import color
 from . import ALL, Geometry, Intervals, arc, cut
 from .shapes import KINDS, Shape, frame, outline
 
@@ -210,8 +209,10 @@ def layout(p, lines: list[np.ndarray], prior: list | None = None) -> Layout:
     ang = np.array([frame(lines[m], arcs[m], float(v))[1] for m, v in zip(main, s)]) if x_n else np.zeros(0)
 
     # Colours: palette steps from each main line's own colour.
-    k_pal = max(int(p.color.count), 1)
-    pal_idx = color.assign(lines, p.color, c.width_mm, c.height_mm) if lines else np.zeros(0, np.int64)
+    from ..scene import line_colors
+
+    pal, pal_idx = line_colors(p, lines)
+    k_pal = max(len(pal), 1)
     own = pal_idx[main] if x_n else np.zeros(0, np.int64)
     cross_col = rng.integers(0, 1000, max(nc, 1))  # one palette colour per cross line
 

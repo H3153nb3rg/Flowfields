@@ -433,6 +433,47 @@ Features work with everything else: modifiers build on the bent lines,
 crossings turn the vortices with the noise, and in the MP4 the features stay
 where they are while the noise drifts around them.
 
+## Image map: density and colour from a picture
+
+```bash
+flowfields ui presets/image_sunset.json
+flowfields render presets/image_gradient.json -o out/gradient.png --dpi 100
+```
+
+| `image_gradient` (grey) | `image_sunset` (colour) | a photo, `palette` |
+| --- | --- | --- |
+| ![gradient](docs/samples/image_gradient.jpg) | ![sunset](docs/samples/image_sunset.jpg) | ![photo](docs/samples/image_photo.jpg) |
+
+A picture laid over the drawing area steers the drawing. It can be a grey
+gradient you paint yourself or an ordinary photo, which gives the brightness
+and the colours at the same time.
+
+- Brightness sets the line spacing: the darkest parts get
+  `tracing.separation_mm`, the lightest `image.separation_max_mm`, with
+  `gamma` in between. `invert` makes light parts dense (for light lines on a
+  dark background). `blank_above` (below 1) leaves the sparsest parts empty.
+  `density: false` keeps the spacing even and uses the picture for colour only.
+- `colors` decides where the colours come from:
+  - `map`: the brightness picks a colour of the harmonic palette, darkest
+    colour in the darkest parts. Meant for grey pictures.
+  - `palette`: `color.count` colours are taken from the picture (k-means in
+    OKLab) and each line gets the one that covers most of it.
+  - `photo`: each line gets the picture's own mean colour along it.
+  - `auto` (default): `map` for a grey picture, `palette` for a coloured one.
+    `none`: the colour driver as before.
+- Picture colours are squeezed into the `color.lightness` range so light
+  parts stay visible on the paper; `true_lightness: true` keeps them as they are.
+- `split_lines`: lines end where the colour area changes, so the areas keep
+  crisp edges instead of lines running across them.
+- `fit`: `cover` crops the picture to the drawing area, `stretch` squeezes it.
+  `blur_mm` smooths it first, which gives calmer areas.
+- `path` can be absolute or relative to the preset's folder (see
+  `presets/images/`). In the editor, "Image map" has a "..." button to pick
+  the file and "x" to remove it; the palette swatches show the picture's colours.
+
+Everything else builds on the result: modifiers use the image-spaced lines,
+and the MP4's water drift fills gaps at the local spacing.
+
 ## Pipeline
 
 `params → field → seeding → tracing → modifiers (cells, crossings, ribbons, shapes) → style → Scene → renderers`
@@ -442,8 +483,9 @@ where they are while the noise drifts around them.
 | `params.py` | All parameters as dataclasses, JSON load and save |
 | `noise.py` | 3D simplex noise and fBm (numba); the 3rd axis is time |
 | `field.py` | Angle or curl field with domain warp, sampled on a mm grid, composed with placed vortices, attractors and repellers |
-| `tracing.py` | RK4 streamlines with even spacing (Jobard–Lefer), plus random, grid and Poisson-disk seeding |
+| `tracing.py` | RK4 streamlines with even or picture-driven spacing (Jobard–Lefer), plus random, grid and Poisson-disk seeding |
 | `color.py` | OKLCH harmonic palettes and colour drivers (angle, position, length, random, index) |
+| `image.py` | Picture as density and colour map: line spacing from brightness, palette by k-means, colour areas |
 | `handdrawn.py` | Wobble, tremor, multiple passes, imperfect ends, pen lifts |
 | `render/raster.py` | PNG and 8/16-bit TIFF with skia, rendered in strips to save memory |
 | `render/svg.py` | Mono SVG in mm, path simplification and plotter ordering |
@@ -461,6 +503,7 @@ See `presets/*.json`. The main knobs:
 - `field.features`, `field.noise_weight`: see Composed fields above
 - `seeding.mode`: `streamline` (fills the sheet evenly), `poisson`, `random`, `grid`
 - `tracing.separation_mm`: line density; `step_mm`, `max_length_mm`, `min_length_mm`
+- `image.*`: see Image map above
 - `stroke.width_mm`, `opacity`, `opacity_jitter`
 - `color.base_hue`, `harmony` (`monochrome`, `analogous`, `complementary`,
   `split_complementary`, `triadic`, `tetradic`), `driver`, `lightness`, `chroma`

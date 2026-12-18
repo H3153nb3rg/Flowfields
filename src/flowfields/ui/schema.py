@@ -8,6 +8,7 @@ from dataclasses import dataclass, fields, is_dataclass
 from typing import Any
 
 from ..color import HARMONIES
+from .. import image as im
 from ..field import FALLOFFS, FEATURE_KINDS
 from ..modifiers import cells as ce
 from ..modifiers import crossings as cr
@@ -34,7 +35,7 @@ PAPER = {
 class Control:
     path: str  # dotted path into Params, e.g. "field.noise_scale_mm"
     label: str
-    kind: str  # float | int | bool | choice | color | seed
+    kind: str  # float | int | bool | choice | color | seed | path
     lo: float = 0.0
     hi: float = 1.0
     fmt: str = "%.2f"
@@ -109,6 +110,28 @@ SECTIONS: list[tuple[str, list[Control]]] = [
         Control("color.driver", "colour by", "choice", choices=tuple(DRIVERS)),
         F("color.driver_scale_mm", "position scale mm", 20, 2000, "%.0f"),
         Control("color.seed", "colour seed", "seed"),
+    ]),
+    ("Image map", [
+        Control("image.path", "picture", "path",
+                tip="A photo or a grey gradient. Its brightness sets the line spacing, its colours the palette."),
+        Control("image.fit", "fit", "choice", choices=im.FITS,
+                tip="cover: fill the drawing area and crop the picture. stretch: squeeze it in."),
+        F("image.blur_mm", "smoothing mm", 0, 20, "%.1f", tip="Blurs the picture first. Calmer areas, softer edges."),
+        Control("image.density", "brightness sets spacing", "bool",
+                tip="Dark parts get the line spacing above, light parts the widest spacing below."),
+        F("image.separation_max_mm", "widest spacing mm", 0.5, 40, "%.1f", tip="Line spacing in the lightest parts."),
+        F("image.gamma", "gamma", 0.2, 4, "%.2f", tip=">1: more of the picture counts as dark and dense."),
+        Control("image.invert", "invert (light = dense)", "bool", tip="For light lines on a dark background."),
+        F("image.blank_above", "leave empty above", 0, 1, "%.2f",
+          tip="The sparsest parts beyond this share get no lines at all. 1: never."),
+        Control("image.colors", "colours", "choice", choices=im.COLOR_MODES,
+                tip="none: the colour driver above. map: brightness picks the harmonic colour. "
+                    "palette: colours taken from the picture. photo: each line its own picture colour. "
+                    "auto: map for grey pictures, palette for coloured ones."),
+        Control("image.true_lightness", "keep picture lightness", "bool",
+                tip="Off: picture colours are squeezed into the lightness range above, so light parts stay visible."),
+        Control("image.split_lines", "lines end at colour edges", "bool"),
+        Control("image.seed", "picture palette seed", "seed"),
     ]),
     ("Hand-drawn", [
         Control("hand.enabled", "hand-drawn on", "bool",
@@ -331,6 +354,8 @@ def set_value(p: Params, c: Control, value: Any) -> Params:
         value = float(value)
     elif c.kind == "bool":
         value = bool(value)
+    elif c.kind == "path":
+        value = str(value).strip().strip('"')
     if c.index is not None:
         t = list(getattr(obj, last))
         t[c.index] = value

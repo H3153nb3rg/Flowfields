@@ -91,6 +91,26 @@ class Color:
 
 
 @dataclass
+class ImageMap:
+    """A picture that steers the drawing: its brightness sets where lines run
+    dense or sparse, and its colours (or a grey gradient over the harmonic
+    palette) decide where each colour goes."""
+
+    path: str = ""  # PNG/JPEG/TIFF; empty = no image
+    fit: str = "cover"  # cover: fill the drawing area, cropping the picture | stretch: squeeze it in
+    blur_mm: float = 2.0  # smooths the picture before use (on the sheet, in mm)
+    density: bool = True  # brightness sets the line spacing
+    separation_max_mm: float = 8.0  # spacing in the lightest parts; tracing.separation_mm is the darkest
+    gamma: float = 1.0  # >1: more of the picture counts as dark (dense)
+    invert: bool = False  # light parts dense, dark parts sparse (for a dark background)
+    blank_above: float = 1.0  # the sparsest parts above this share (0..1) get no lines at all
+    colors: str = "auto"  # none (colour driver) | auto | map (brightness picks the harmonic colour) | palette (colours taken from the picture) | photo (each line its own picture colour)
+    true_lightness: bool = False  # picture colours keep their own lightness | False: squeezed into color.lightness, so light parts stay visible
+    split_lines: bool = True  # lines end where the picture's colour changes, so colour areas keep sharp edges
+    seed: int = 9
+
+
+@dataclass
 class HandDrawn:
     """All zero = clean machine lines. ``enabled: False`` also gives clean
     lines but keeps every value, so the look comes back when switched on."""
@@ -263,6 +283,7 @@ class Params:
     tracing: Tracing = dc_field(default_factory=Tracing)
     stroke: Stroke = dc_field(default_factory=Stroke)
     color: Color = dc_field(default_factory=Color)
+    image: ImageMap = dc_field(default_factory=ImageMap)
     hand: HandDrawn = dc_field(default_factory=HandDrawn)
     ribbons: Ribbons = dc_field(default_factory=Ribbons)
     shapes: Shapes = dc_field(default_factory=Shapes)
@@ -282,7 +303,14 @@ class Params:
 
     @classmethod
     def from_json(cls, path: str | Path) -> "Params":
-        return cls.from_dict(json.loads(Path(path).read_text()))
+        p = cls.from_dict(json.loads(Path(path).read_text()))
+        # A picture given relative to the preset's folder (as in presets/).
+        pic = p.image.path.strip()
+        if pic and not Path(pic).expanduser().is_absolute():
+            beside = Path(path).parent / pic
+            if beside.is_file() and not Path(pic).is_file():
+                p.image.path = str(beside.resolve())
+        return p
 
 
 def _build(cls, data: dict[str, Any]):

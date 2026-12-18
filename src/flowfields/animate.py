@@ -41,7 +41,7 @@ import numpy as np
 import skia
 from numba import njit
 
-from . import color, handdrawn, modifiers
+from . import color, handdrawn, image, modifiers
 from .field import build_field, sample
 from .modifiers import band_ring, is_closed, reveal_band
 from .params import Params
@@ -99,7 +99,7 @@ def plan(p: Params) -> Plan:
     vp = video_params(p)
     a = vp.animation
     fld = build_field(vp.canvas, vp.field)
-    tr = run_tracer(fld, vp.canvas, vp.seeding, vp.tracing)
+    tr = run_tracer(fld, vp.canvas, vp.seeding, vp.tracing, image.trace_maps(vp))
     lines = tr.lines
     seeds = np.array([s[:2] for s in tr.seeds], dtype=np.float64).reshape(-1, 2)
     nb = np.array([s[2] for s in tr.seeds], dtype=np.int64)

@@ -2,7 +2,12 @@
 
 Lines are integrated with RK4 through the field. A spatial hash of all
 committed points stops a line when it comes closer than
-``separation * test_ratio`` to another line, which keeps the drawing even."""
+``separation * test_ratio`` to another line, which keeps the drawing even.
+
+With a picture (``image.TraceMaps``) the separation varies across the sheet
+(Jobard & Lefer's variable-density variant): every test uses the spacing at
+the point being tested, and a line may also end where the picture's colour
+area changes."""
 
 from __future__ import annotations
 
@@ -10,6 +15,7 @@ import numpy as np
 from numba import njit
 
 from .field import VectorField, sample
+from .image import TraceMaps
 from .params import Canvas, Seeding, Tracing
 
 CELL_CAP = 48  # points per hash cell
@@ -26,17 +32,19 @@ class Grid:
 
 
 @njit(cache=True, fastmath=True)
-def _min_dist(x, y, line_id, s, self_gap, pts, meta, n, cell):
+def _min_dist(x, y, line_id, s, self_gap, pts, meta, n, cell, reach):
     """Distance to the nearest committed point, ignoring this line's own
-    points within ``self_gap`` mm of arc length."""
+    points within ``self_gap`` mm of arc length. Only points within ``reach``
+    (at least one cell) are looked at; farther ones may be missed."""
     rows, cols = n.shape
     c = int(x / cell)
     r = int(y / cell)
+    w = max(1, int(np.ceil(reach / cell - 1e-9)))  # cells to search; fastmath: 2.5 / 2.5 may come out a hair above 1
     best = 1e18
-    for rr in range(r - 1, r + 2):
+    for rr in range(r - w, r + w + 1):
         if rr < 0 or rr >= rows:
             continue
-        for cc in range(c - 1, c + 2):
+        for cc in range(c - w, c + w + 1):
             if cc < 0 or cc >= cols:
                 continue
             for k in range(n[rr, cc]):
@@ -65,12 +73,20 @@ def _insert(x, y, line_id, s, pts, meta, n, cell):
     return r * n.shape[1] + c
 
 
+@njit(cache=True)
+def _map_at(grid, res, x, y):
+    r = min(max(int(y / res), 0), grid.shape[0] - 1)
+    c = min(max(int(x / res), 0), grid.shape[1] - 1)
+    return grid[r, c]
+
+
 @njit(cache=True, fastmath=True)
 def _walk(sx, sy, sign, out, cells, vx, vy, res, bx0, by0, bx1, by1, h, max_steps,
-          d_test, self_gap, line_id, pts, meta, n, cell):
+          test_ratio, self_gap, line_id, pts, meta, n, cell, sep, labels, map_res):
     """Integrate from the seed in one direction. Returns number of points
     written to ``out`` (excluding the seed)."""
     x, y = sx, sy
+    lab0 = _map_at(labels, map_res, sx, sy)
     px, py = 0.0, 0.0
     count = 0
     for step in range(1, max_steps + 1):
@@ -103,7 +119,12 @@ def _walk(sx, sy, sign, out, cells, vx, vy, res, bx0, by0, bx1, by1, h, max_step
         if nx < bx0 or ny < by0 or nx > bx1 or ny > by1:
             break
         s = sign * step * h
-        if _min_dist(nx, ny, line_id, s, self_gap, pts, meta, n, cell) < d_test:
+        d_test = _map_at(sep, map_res, nx, ny) * test_ratio
+        if d_test <= 0.0:  # a blank part of the picture
+            break
+        if lab0 >= 0 and _map_at(labels, map_res, nx, ny) != lab0:  # another colour area
+            break
+        if _min_dist(nx, ny, line_id, s, self_gap, pts, meta, n, cell, d_test) < d_test:
             break
         out[count, 0] = nx
         out[count, 1] = ny
@@ -124,14 +145,14 @@ def _remove(cells, count, n):
 
 
 class Tracer:
-    def __init__(self, fld: VectorField, canvas: Canvas, t: Tracing):
+    def __init__(self, fld: VectorField, canvas: Canvas, t: Tracing, maps: TraceMaps | None = None):
         self.f = fld
         self.t = t
+        self.maps = maps if maps is not None else TraceMaps.uniform(t.separation_mm)
         m = canvas.margin_mm
         self.bounds = (m, m, canvas.width_mm - m, canvas.height_mm - m)
         self.grid = Grid(canvas.width_mm, canvas.height_mm, t.separation_mm)
-        self.d_test = t.separation_mm * t.test_ratio
-        self.self_gap = 3.0 * t.separation_mm
+        self.self_gap = 3.0 * max(t.separation_mm, self.maps.sep_max)
         per_dir = t.max_length_mm / (2.0 if t.bidirectional else 1.0)
         self.max_steps = max(1, int(per_dir / t.step_mm))
         self.buf_f = np.empty((self.max_steps, 2))
@@ -141,12 +162,19 @@ class Tracer:
         self.lines: list[np.ndarray] = []
         self.seeds: list[tuple[float, float, int, int]] = []  # x, y, points back, points forward
 
+    def sep_at(self, x: float, y: float) -> float:
+        """Line spacing at a point (0: no lines here)."""
+        return float(_map_at(self.maps.sep, self.maps.res, x, y))
+
     def seed_ok(self, x: float, y: float) -> bool:
         bx0, by0, bx1, by1 = self.bounds
         if not (bx0 <= x <= bx1 and by0 <= y <= by1):
             return False
+        sep = self.sep_at(x, y)
+        if sep <= 0.0:
+            return False
         g = self.grid
-        return _min_dist(x, y, -1.0, 0.0, 0.0, g.pts, g.meta, g.n, g.cell) >= self.t.separation_mm * 0.999
+        return _min_dist(x, y, -1.0, 0.0, 0.0, g.pts, g.meta, g.n, g.cell, sep) >= sep * 0.999
 
     def trace(self, x: float, y: float) -> np.ndarray | None:
         if not self.seed_ok(x, y):
@@ -154,8 +182,9 @@ class Tracer:
         g, f, t = self.grid, self.f, self.t
         line_id = float(len(self.lines))
         seed_cell = _insert(x, y, line_id, 0.0, g.pts, g.meta, g.n, g.cell)
+        mp = self.maps
         args = (f.vx, f.vy, f.res_mm, *self.bounds, t.step_mm, self.max_steps,
-                self.d_test, self.self_gap, line_id, g.pts, g.meta, g.n, g.cell)
+                t.test_ratio, self.self_gap, line_id, g.pts, g.meta, g.n, g.cell, mp.sep, mp.labels, mp.res)
         nf = _walk(x, y, 1.0, self.buf_f, self.cells_f, *args)
         nb = _walk(x, y, -1.0, self.buf_b, self.cells_b, *args) if t.bidirectional else 0
         length = (nf + nb) * t.step_mm
@@ -170,14 +199,16 @@ class Tracer:
         return line
 
 
-def trace_all(fld: VectorField, canvas: Canvas, seeding: Seeding, tracing: Tracing) -> list[np.ndarray]:
-    return run_tracer(fld, canvas, seeding, tracing).lines
+def trace_all(fld: VectorField, canvas: Canvas, seeding: Seeding, tracing: Tracing,
+              maps: TraceMaps | None = None) -> list[np.ndarray]:
+    return run_tracer(fld, canvas, seeding, tracing, maps).lines
 
 
-def run_tracer(fld: VectorField, canvas: Canvas, seeding: Seeding, tracing: Tracing) -> Tracer:
+def run_tracer(fld: VectorField, canvas: Canvas, seeding: Seeding, tracing: Tracing,
+               maps: TraceMaps | None = None) -> Tracer:
     """Trace every line and return the tracer, which also holds each line's seed
     (the animation regrows and re-integrates lines from there)."""
-    tr = Tracer(fld, canvas, tracing)
+    tr = Tracer(fld, canvas, tracing, maps)
     rng = np.random.default_rng(seeding.seed)
     bx0, by0, bx1, by1 = tr.bounds
 
@@ -195,6 +226,7 @@ def _streamline_fill(tr: Tracer, rng: np.random.Generator) -> None:
     bx0, by0, bx1, by1 = tr.bounds
     sep = tr.t.separation_mm
     every = max(1, int(round(sep / tr.t.step_mm)))
+    varying = tr.maps.sep.size > 1
     queue = []
     first = tr.trace((bx0 + bx1) / 2, (by0 + by1) / 2)
     if first is not None:
@@ -207,8 +239,11 @@ def _streamline_fill(tr: Tracer, rng: np.random.Generator) -> None:
             d /= np.linalg.norm(d, axis=1, keepdims=True) + 1e-12
             normals = np.stack([-d[:, 1], d[:, 0]], axis=1)
             for i in range(0, len(line), every):
+                d = tr.sep_at(*line[i]) if varying else sep
+                if d <= 0.0:
+                    continue
                 for side in (1.0, -1.0):
-                    cx, cy = line[i] + side * sep * normals[i]
+                    cx, cy = line[i] + side * d * normals[i]
                     new = tr.trace(cx, cy)
                     if new is not None:
                         queue.append(new)
