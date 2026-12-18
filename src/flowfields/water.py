@@ -30,6 +30,7 @@ from numba import njit, prange
 from . import noise
 from .animate import _integrate
 from .field import build_field, sample
+from . import image
 from .tracing import Tracer, _insert, _min_dist
 
 GAP_FACTOR = 2.0  # a new line needs this many spacings of empty water around its seed
@@ -181,7 +182,7 @@ class WaterSim:
 
     def _spawn(self, fld) -> None:
         p = self.pl.params
-        tr = Tracer(fld, p.canvas, p.tracing)
+        tr = Tracer(fld, p.canvas, p.tracing, image.trace_maps(p))
         g = tr.grid
         w, h = p.canvas.width_mm, p.canvas.height_mm
         pts = self.X[(self.X[:, 0] >= 0) & (self.X[:, 0] < w) & (self.X[:, 1] >= 0) & (self.X[:, 1] < h)]
@@ -190,7 +191,8 @@ class WaterSim:
         bx0, by0, bx1, by1 = self.bounds
         tries = max(4, int((bx1 - bx0) * (by1 - by0) / self.sep ** 2 * 0.01))
         for x, y in zip(self.rng.uniform(bx0, bx1, tries), self.rng.uniform(by0, by1, tries)):
-            if _min_dist(x, y, -1.0, 0.0, 0.0, g.pts, g.meta, g.n, g.cell) < GAP_FACTOR * self.sep:
+            gap = GAP_FACTOR * tr.sep_at(x, y)  # local spacing when a picture sets the density
+            if gap <= 0.0 or _min_dist(x, y, -1.0, 0.0, 0.0, g.pts, g.meta, g.n, g.cell, g.cell) < gap:
                 continue
             if tr.trace(x, y) is None:
                 continue

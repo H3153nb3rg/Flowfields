@@ -29,7 +29,6 @@ from dataclasses import dataclass, replace
 import numpy as np
 from numba import njit
 
-from .. import color
 from . import ALL, Geometry, Intervals, arc, cut
 from .shapes import KINDS, Shape, frame, outline
 
@@ -473,6 +472,182 @@ def intersections(main: list[np.ndarray], mains: list[np.ndarray], crs: list[np.
     o = np.lexsort((ti, ci))
     return mi[o], si[o], ci[o], ti[o], xi[o], yi[o]
 
+
+# ---------- layout ----------
+
+
+def layout(p, lines: list[np.ndarray], prior: list | None = None) -> Layout:
+    cp = p.crossings
+    _check(cp)
+    c = p.canvas
+    rng = np.random.default_rng(cp.seed)
+    arcs = [arc(l) for l in lines]
+    crs = [l for l in cross_lines(p) if len(l) >= 2]
+    cr_s = [arc(l) for l in crs]
+    nc = len(crs)
+    main, s, cross, t, xs, ys = intersections(lines, arcs, crs, cr_s, c.width_mm, c.height_mm)
+    x_n = len(main)
+    first = np.searchsorted(cross, np.arange(nc + 1)).astype(np.int64)
+    ang = np.array([frame(lines[m], arcs[m], float(v))[1] for m, v in zip(main, s)]) if x_n else np.zeros(0)
+
+    # Colours: palette steps from each main line's own colour.
+    from ..scene import line_colors
+
+    pal, pal_idx = line_colors(p, lines)
+    k_pal = max(len(pal), 1)
+    own = pal_idx[main] if x_n else np.zeros(0, np.int64)
+    cross_col = rng.integers(0, 1000, max(nc, 1))  # one palette colour per cross line
+
+    def shift_of(mode, j, rand=None):
+        if mode == "line":
+            return 0
+        if mode == "contrast":
+            return k_pal // 2 if k_pal > 1 else 0
+        if mode == "random":
+            return int(rand)
+        return int((cross_col[cross[j]] - own[j]) % k_pal)  # cross: the cross line's colour
+
+    shift = np.array([shift_of(cp.colors, j) for j in range(x_n)], np.int64)
+
+    # Cross line pieces. Only a share of the cross lines is drawn.
+    drawn = rng.random(nc) < cp.share
+    rungs, heads, tails = {}, {}, {}
+    for ci_ in range(nc):
+        a, b = first[ci_], first[ci_ + 1]
+        line, ls = crs[ci_], cr_s[ci_]
+        if not drawn[ci_]:
+            continue
+        if a == b:
+            continue  # crosses no main line: nothing to move it with
+        heads[ci_] = cut(line, ls, ls[0], t[a])[0]
+        tails[ci_] = cut(line, ls, t[b - 1], ls[-1])[0]
+        for j in range(a, b - 1):
+            rungs[j] = cut(line, ls, t[j], t[j + 1])[0]
+
+    # Marks at crossings, kept apart by dart throwing.
+    marks, mark_r = [], np.zeros(x_n)
+    if cp.marks != "none" and x_n:
+        lo, hi = sorted((max(cp.mark_size_min_mm, 0.2), max(cp.mark_size_max_mm, 0.2)))
+        kinds = KINDS if cp.marks == "mix" else (cp.marks,)
+        styles = MARK_STYLES if cp.mark_style == "mix" else (cp.mark_style,)
+        gap = max(cp.mark_gap_mm, 0.0)
+        bounds = (c.margin_mm, c.margin_mm, c.width_mm - c.margin_mm, c.height_mm - c.margin_mm)
+        cell = hi + gap + 1e-6
+        grid: dict[tuple[int, int], list[tuple[float, float, float]]] = {}
+        for j in rng.permutation(x_n):
+            if rng.random() >= cp.mark_share:
+                continue
+            size = lo + (hi - lo) * rng.random()
+            x, y, r = xs[j], ys[j], size / 2 * 1.25  # star and diamond tips reach past size / 2
+            if x - r < bounds[0] or y - r < bounds[1] or x + r > bounds[2] or y + r > bounds[3]:
+                continue
+            gx, gy = int(x / cell), int(y / cell)
+            if any(np.hypot(x - ox, y - oy) < r + orr + gap
+                   for dx in (-1, 0, 1) for dy in (-1, 0, 1) for ox, oy, orr in grid.get((gx + dx, gy + dy), ())):
+                continue
+            grid.setdefault((gx, gy), []).append((x, y, r))
+            kind = kinds[int(rng.integers(len(kinds)))]
+            style = styles[int(rng.integers(len(styles)))]
+            marks.append((int(j), float(size), kind, style, shift_of(cp.mark_colors, j, rng.integers(0, 1000))))
+            mark_r[j] = r + p.stroke.width_mm / 2 + 0.3
+        marks.sort()
+
+    # Patches between two neighbouring crossings on a main line A and the
+    # neighbouring crossings on the next main line B along both cross lines.
+    fills = []
+    if cp.fill != "none" and x_n:
+        on_line: dict[int, np.ndarray] = {}
+        o = np.lexsort((s, main))
+        bounds_ = np.searchsorted(main[o], np.arange(len(lines) + 1))
+        rank = np.empty(x_n, np.int64)  # position of each crossing along its main line
+        for li in range(len(lines)):
+            ids = o[bounds_[li]:bounds_[li + 1]]
+            if len(ids):
+                on_line[li] = ids
+                rank[ids] = np.arange(len(ids))
+        seen, quads = set(), []
+        styles = FILLS if cp.fill == "mix" else (cp.fill,)
+        max_side = 4 * max(cp.separation_mm, p.tracing.separation_mm)
+        for li, ids in on_line.items():
+            for x1, x2 in zip(ids[:-1], ids[1:]):
+                if cross[x1] == cross[x2] or s[x2] - s[x1] > max_side:
+                    continue
+                for d1 in (-1, 1):
+                    y1 = x1 + d1
+                    if y1 < first[cross[x1]] or y1 >= first[cross[x1] + 1] or main[y1] == li:
+                        continue
+                    for d2 in (-1, 1):
+                        y2 = x2 + d2
+                        if y2 < first[cross[x2]] or y2 >= first[cross[x2] + 1] or main[y2] != main[y1]:
+                            continue
+                        if abs(rank[y1] - rank[y2]) != 1 or abs(s[y2] - s[y1]) > max_side:
+                            continue
+                        quad = frozenset((min(x1, y1), min(x2, y2)))  # the two rungs
+                        if quad in seen:
+                            continue
+                        seen.add(quad)
+                        quads.append((int(x1), int(y1), int(x2), int(y2)))
+        # Checker: two-colour the patches so that neighbours (sharing a side)
+        # differ, walking outwards from each patch not reached yet.
+        side = lambda a, b: (min(a, b), max(a, b))
+        by_side: dict[tuple, list[int]] = {}
+        for qi, (x1, y1, x2, y2) in enumerate(quads):
+            for e in (side(x1, x2), side(y1, y2), side(x1, y1), side(x2, y2)):
+                by_side.setdefault(e, []).append(qi)
+        tone = np.full(len(quads), -1)
+        for q0 in range(len(quads)):
+            if tone[q0] >= 0:
+                continue
+            tone[q0] = 0
+            todo = [q0]
+            while todo:
+                q = todo.pop()
+                x1, y1, x2, y2 = quads[q]
+                for e in (side(x1, x2), side(y1, y2), side(x1, y1), side(x2, y2)):
+                    for nb in by_side[e]:
+                        if tone[nb] < 0:
+                            tone[nb] = 1 - tone[q]
+                            todo.append(nb)
+        for qi, quad in enumerate(quads):
+            if cp.fill_pattern == "checker":
+                if tone[qi] != 0 or rng.random() >= min(1.0, 2 * cp.fill_share):
+                    continue
+            elif rng.random() >= cp.fill_share:
+                continue
+            fills.append((*quad, styles[int(rng.integers(len(styles)))]))
+
+    lay = Layout(main, s, cross, t, np.column_stack([xs, ys]) if x_n else np.zeros((0, 2)), ang, first,
+                 rungs, heads, tails, np.array([l[-1] for l in cr_s]), shift, marks, mark_r, fills, {}, ALL,
+                 max(cp.hatch_mm, 0.05), cp.hatch_deg, max(cp.fill_inset_mm, 0.0), max(cp.plot_fill_mm, 0.05))
+    if cp.lines == "none":
+        lay.default_keep = []
+    elif cp.lines == "around" and marks:
+        holes: dict[int, list] = {}
+        for j, *_ in marks:
+            holes.setdefault(int(main[j]), []).append((s[j] - mark_r[j], s[j] + mark_r[j]))
+        for li, hs in holes.items():
+            hs.sort()
+            out, pos = [], -np.inf
+            for a, b in hs:
+                if a > pos:
+                    out.append((pos, a))
+                pos = max(pos, b)
+            out.append((pos, np.inf))
+            lay.keep[li] = out
+    return lay
+
+
+def _check(cp) -> None:
+    for name, val, ok in (("marks", cp.marks, ("none",) + KINDS + ("mix",)),
+                          ("mark_style", cp.mark_style, MARK_STYLES + ("mix",)),
+                          ("fill", cp.fill, ("none",) + FILLS + ("mix",)), ("colors", cp.colors, COLORS),
+                          ("mark_colors", cp.mark_colors, MARK_COLORS), ("fill_pattern", cp.fill_pattern, PATTERNS),
+                          ("lines", cp.lines, LINES)):
+        if val not in ok:
+            raise ValueError(f"Unknown crossings.{name} '{val}', choose from {list(ok)}")
+
+
+# ---------- realize ----------
 
 
 @njit(cache=True)
