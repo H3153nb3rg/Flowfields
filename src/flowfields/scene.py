@@ -43,7 +43,8 @@ def build_scene(p: Params) -> Scene:
 
 def modifier_key(p: Params) -> tuple:
     """Everything the modifier stack depends on besides the traced lines."""
-    return (astuple(p.ribbons), astuple(p.shapes), astuple(p.cells), p.stroke.width_mm)
+    return (astuple(p.ribbons), astuple(p.shapes), astuple(p.cells), astuple(p.crossings),
+            astuple(p.color), p.stroke.width_mm)  # colour: crossings shift to fixed palette colours
 
 
 def modify(p: Params, lines: list[np.ndarray], t: dict[str, float] | None = None) -> Geometry:

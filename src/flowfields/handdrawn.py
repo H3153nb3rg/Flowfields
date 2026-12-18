@@ -4,6 +4,7 @@ pen lifts. It changes the geometry itself, so a pen plotter draws it too."""
 from __future__ import annotations
 
 import numpy as np
+from numba import njit
 
 from . import noise
 from .params import HandDrawn
@@ -68,7 +69,15 @@ def displace_bands(bands: list, h: HandDrawn) -> list:
 
     perm = noise.permutation(h.seed + 7)
     out = []
-    for b in bands:
+    # Many open strokes go through one batch; the draw order stays as it was.
+    idx = [i for i, b in enumerate(bands) if getattr(b, "batch", False) and not b.fill and not b.closed]
+    done: dict[int, list] = {i: [] for i in idx}
+    for i, nb in _sketch_strokes([bands[i] for i in idx], h, perm) if idx else ():
+        done[idx[i]].append(nb)
+    for j, b in enumerate(bands):
+        if j in done:
+            out += done[j]
+            continue
         if not hasattr(b, "left"):
             out += _sketch_shape(b, h, perm)
             continue
@@ -88,6 +97,10 @@ def _sketch_shape(b, h: HandDrawn, perm) -> list:
     if len(b.ring) < 2:
         return []
     rng = np.random.default_rng([h.seed, int(b.key)])
+    lane_key = getattr(b, "lane", -1)
+    s0, s_dir, ends = getattr(b, "s0", 0.0), getattr(b, "s_dir", 1), getattr(b, "ends", 3)
+    # Pieces of one stroke share their pass offsets.
+    spread = np.random.default_rng([h.seed, 977, lane_key]) if lane_key >= 0 else rng
     passes = 1 if b.fill else max(1, h.passes)
     out = []
     for p in range(passes):
@@ -102,11 +115,13 @@ def _sketch_shape(b, h: HandDrawn, perm) -> list:
                 s = np.concatenate([s, more])
                 closed = False
             else:
-                pts, s = _jitter_ends(pts, s, h.end_jitter_mm, rng)
+                pts, s = _jitter_ends(pts, s, h.end_jitter_mm, rng, ends)
                 if len(pts) < 2:
                     continue
         off = np.zeros(len(pts))
-        lane = int(b.key) % 1_000_003 * 0.731 + p * 31.7
+        lane = (lane_key if lane_key >= 0 else int(b.key) % 1_000_003) * 0.731 + p * 31.7
+        if lane_key >= 0:
+            s = s0 + s_dir * s
         if h.wobble_mm > 0:
             off += h.wobble_mm * noise.fbm_points(s / h.wobble_wavelength_mm, np.full(len(s), lane), 0.0,
                                                   2, 2.0, 0.5, perm, noise.GRAD3)
@@ -116,12 +131,134 @@ def _sketch_shape(b, h: HandDrawn, perm) -> list:
         if closed:  # meet again at the seam
             off -= (off[-1] - off[0]) * s / max(s[-1], 1e-9)
         if p > 0 and h.pass_spread_mm > 0:
-            off += rng.normal(0, h.pass_spread_mm)
+            off += spread.normal(0, h.pass_spread_mm)
+        if lane_key >= 0:
+            off *= s_dir  # a piece drawn backwards has its normals flipped
         pts = pts + _normals(pts) * off[:, None]
         if closed:
             pts = pts[:-1]
         out.append(replace(b, ring=pts, closed=closed))
     return out
+
+
+def _sketch_strokes(strokes: list, h: HandDrawn, perm) -> list:
+    """``_sketch_shape`` for many open strokes at once (crossings make tens of
+    thousands). Same look, but the random numbers come from a hash of the key
+    rather than a generator per stroke. Returns (stroke index, sketched stroke)
+    pairs; a stroke can give one per pass, or none."""
+    import copy
+
+    lens = np.array([len(b.ring) for b in strokes], dtype=np.int64)
+    off = np.concatenate([[0], np.cumsum(lens)]).astype(np.int64)
+    pts = np.vstack([b.ring for b in strokes])
+    key = np.array([int(b.key) for b in strokes], dtype=np.int64)
+    lane = np.array([getattr(b, "lane", -1) for b in strokes], dtype=np.int64)
+    s0 = np.array([getattr(b, "s0", 0.0) for b in strokes], dtype=np.float64)
+    sdir = np.array([getattr(b, "s_dir", 1) for b in strokes], dtype=np.float64)
+    ends = np.array([getattr(b, "ends", 3) for b in strokes], dtype=np.int64)
+    ox, oy, ooff, osrc = _sketch_kernel(pts[:, 0].copy(), pts[:, 1].copy(), off, key, lane, s0, sdir, ends,
+                                        max(1, h.passes), h.wobble_mm, max(h.wobble_wavelength_mm, 1e-6),
+                                        h.tremor_mm, max(h.tremor_wavelength_mm, 1e-6), h.pass_spread_mm,
+                                        max(h.end_jitter_mm, 0.0), h.seed, perm, noise.GRAD3)
+    xy = np.column_stack([ox, oy])
+    out = []
+    for k in range(len(osrc)):
+        nb = copy.copy(strokes[osrc[k]])
+        nb.ring = xy[ooff[k]:ooff[k + 1]]
+        out.append((int(osrc[k]), nb))
+    return out
+
+
+@njit(cache=True)
+def _hash01(a, b, c):
+    """A uniform number in [0, 1) from three integers (splitmix64)."""
+    x = (np.uint64(a) * np.uint64(0x9E3779B97F4A7C15)) ^ (np.uint64(b) * np.uint64(0xBF58476D1CE4E5B9)) \
+        ^ (np.uint64(c) * np.uint64(0x94D049BB133111EB))
+    x ^= x >> np.uint64(30)
+    x *= np.uint64(0xBF58476D1CE4E5B9)
+    x ^= x >> np.uint64(27)
+    x *= np.uint64(0x94D049BB133111EB)
+    x ^= x >> np.uint64(31)
+    return float(x >> np.uint64(11)) * (1.0 / 9007199254740992.0)
+
+
+@njit(cache=True)
+def _sketch_kernel(xs, ys, off, key, lane, s0, sdir, ends, passes, wob, wob_l, trem, trem_l, spread, jit,
+                   seed, perm, grad):
+    n = len(off) - 1
+    cap = (len(xs) + 2 * n) * passes
+    ox = np.empty(cap)
+    oy = np.empty(cap)
+    ooff = np.zeros(n * passes + 1, np.int64)
+    osrc = np.empty(n * passes, np.int64)
+    m = 0  # points written
+    q = 0  # strokes written
+    for i in range(n):
+        a0, a1 = off[i], off[i + 1]
+        cnt = a1 - a0
+        s = np.empty(cnt)
+        s[0] = 0.0
+        for k in range(1, cnt):
+            s[k] = s[k - 1] + np.hypot(xs[a0 + k] - xs[a0 + k - 1], ys[a0 + k] - ys[a0 + k - 1])
+        total = s[cnt - 1]
+        rid = lane[i] if lane[i] >= 0 else key[i]
+        for p in range(passes):
+            ta, tb = 0.0, 0.0
+            if jit > 0:
+                if ends[i] & 1:
+                    ta = (2 * _hash01(seed, key[i], 4 * p + 1) - 1) * jit
+                if ends[i] & 2:
+                    tb = (2 * _hash01(seed, key[i], 4 * p + 2) - 1) * jit
+            k0, k1 = 0, cnt - 1
+            while k0 < cnt and s[k0] < max(ta, 0.0):
+                k0 += 1
+            while k1 >= 0 and s[k1] > total - max(tb, 0.0):
+                k1 -= 1
+            if k1 - k0 + 1 < 2:
+                continue
+            # Points of this pass: optional overshoot, kept points, optional overshoot.
+            npts = k1 - k0 + 1 + (1 if ta < 0 else 0) + (1 if tb < 0 else 0)
+            px = np.empty(npts)
+            py = np.empty(npts)
+            ps = np.empty(npts)
+            w = 0
+            if ta < 0:
+                dx, dy = xs[a0 + k0] - xs[a0 + k0 + 1], ys[a0 + k0] - ys[a0 + k0 + 1]
+                le = np.hypot(dx, dy) + 1e-12
+                px[0], py[0], ps[0] = xs[a0 + k0] - dx / le * ta, ys[a0 + k0] - dy / le * ta, s[k0] + ta
+                w = 1
+            for k in range(k0, k1 + 1):
+                px[w], py[w], ps[w] = xs[a0 + k], ys[a0 + k], s[k]
+                w += 1
+            if tb < 0:
+                dx, dy = xs[a0 + k1] - xs[a0 + k1 - 1], ys[a0 + k1] - ys[a0 + k1 - 1]
+                le = np.hypot(dx, dy) + 1e-12
+                px[w], py[w], ps[w] = xs[a0 + k1] - dx / le * tb, ys[a0 + k1] - dy / le * tb, s[k1] - tb
+            ln = (lane[i] if lane[i] >= 0 else key[i] % 1000003) * 0.731 + p * 31.7
+            shift = 0.0
+            if p > 0 and spread > 0:
+                u1 = max(_hash01(seed, rid, 4 * p + 3), 1e-12)
+                u2 = _hash01(seed, rid, 4 * p + 7)
+                shift = spread * np.sqrt(-2 * np.log(u1)) * np.cos(2 * np.pi * u2)
+            for k in range(npts):
+                sn = s0[i] + sdir[i] * ps[k] if lane[i] >= 0 else ps[k]
+                o = shift
+                if wob > 0:
+                    o += wob * noise.fbm3(sn / wob_l, ln, 0.0, 2, 2.0, 0.5, perm, grad)
+                if trem > 0:
+                    o += trem * noise.fbm3(sn / trem_l, ln + 101.3, 3.3, 1, 2.0, 0.5, perm, grad)
+                if lane[i] >= 0:
+                    o *= sdir[i]
+                kp, kn = max(k - 1, 0), min(k + 1, npts - 1)
+                dx, dy = px[kn] - px[kp], py[kn] - py[kp]
+                le = np.hypot(dx, dy) + 1e-12
+                ox[m + k] = px[k] - dy / le * o
+                oy[m + k] = py[k] + dx / le * o
+            m += npts
+            osrc[q] = i
+            q += 1
+            ooff[q] = m
+    return ox[:m], oy[:m], ooff[:q + 1], osrc[:q]
 
 
 def _arc(pl: np.ndarray) -> np.ndarray:
@@ -134,14 +271,15 @@ def _normals(pl: np.ndarray) -> np.ndarray:
     return np.stack([-d[:, 1], d[:, 0]], axis=1)
 
 
-def _jitter_ends(pl: np.ndarray, s: np.ndarray, j: float, rng) -> tuple[np.ndarray, np.ndarray]:
-    """Trim or overshoot both ends. ``s`` is the arc position of each point,
-    carried along (and extended past the ends for overshoots)."""
+def _jitter_ends(pl: np.ndarray, s: np.ndarray, j: float, rng, ends: int = 3) -> tuple[np.ndarray, np.ndarray]:
+    """Trim or overshoot both ends (``ends``: 1 the start only, 2 the end
+    only). ``s`` is the arc position of each point, carried along (and
+    extended past the ends for overshoots)."""
     if j <= 0:
         return pl, s
     total = s[-1]
-    a = rng.uniform(-j, j)  # >0 trims, <0 overshoots
-    b = rng.uniform(-j, j)
+    a = rng.uniform(-j, j) if ends & 1 else 0.0  # >0 trims, <0 overshoots
+    b = rng.uniform(-j, j) if ends & 2 else 0.0
     keep = (s >= max(a, 0)) & (s <= total - max(b, 0))
     pl, s = pl[keep], s[keep]
     if len(pl) < 2:

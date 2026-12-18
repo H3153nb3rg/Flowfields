@@ -55,6 +55,14 @@ class Shape:
     closed: bool = True
     angle: float = 0.0  # radians, the shape's orientation (plotter fill direction)
     pen_mm: float = 0.5  # mono SVG: spacing of the pen lines that fill it
+    # Hand-drawn noise for pieces of one longer stroke (crossings): pieces with
+    # the same lane >= 0 share it, at arc s0 + s_dir * (arc along the piece),
+    # so they meet without a step. ``ends``: which ends get sketchy (1 start, 2 end).
+    lane: int = -1
+    s0: float = 0.0
+    s_dir: int = 1
+    ends: int = 3
+    batch: bool = False  # open stroke hand-drawn in one batch with others (much faster for many)
 
 
 @dataclass
