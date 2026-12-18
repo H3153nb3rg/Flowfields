@@ -8,6 +8,7 @@ from dataclasses import dataclass, fields, is_dataclass
 from typing import Any
 
 from ..color import HARMONIES
+from ..field import FALLOFFS, FEATURE_KINDS
 from ..modifiers import cells as ce
 from ..modifiers import crossings as cr
 from ..modifiers import ribbons as rb
@@ -75,6 +76,10 @@ SECTIONS: list[tuple[str, list[Control]]] = [
         Control("field.curl", "curl (no sinks)", "bool"),
         F("field.z", "z (time)", 0, 10, "%.3f", tip="Third noise axis. Animation drifts along it."),
         F("field.resolution_mm", "field grid mm", 0.25, 5, tip="Sampling grid of the field."),
+    ]),
+    ("Composed field", [
+        F("field.noise_weight", "noise share", 0, 2, "%.2f",
+          tip="How much the noise flow counts next to the vortices. 0: vortices and attractors only."),
     ]),
     ("Seeding & tracing", [
         Control("seeding.mode", "seeding", "choice", choices=tuple(SEEDING_MODES)),
@@ -270,6 +275,20 @@ SECTIONS: list[tuple[str, list[Control]]] = [
 
 CONTROLS: list[Control] = [c for _, cs in SECTIONS for c in cs]
 
+# One feature of the composed field (field.features[i]); paths are relative to the Feature.
+FEATURE_CONTROLS: list[Control] = [
+    Control("kind", "kind", "choice", choices=FEATURE_KINDS,
+            tip="vortex: lines circle it. attractor: lines run into it. repeller: lines stream out of it."),
+    F("x", "x (0 left, 1 right)", 0, 1, "%.3f"),
+    F("y", "y (0 top, 1 bottom)", 0, 1, "%.3f"),
+    F("radius_mm", "radius mm", 5, 400, "%.0f", tip="Reach. The ring on the sheet shows it."),
+    F("strength", "strength", 0, 10, "%.2f", tip="Pull at the centre against the noise flow (1 = equal)."),
+    Control("clockwise", "clockwise", "bool", tip="vortex: turning direction."),
+    F("spiral_deg", "spiral deg", -89, 89, "%.0f", tip="vortex: + spirals inwards, - outwards, 0 closed circles."),
+    Control("falloff", "falloff", "choice", choices=FALLOFFS,
+            tip="smooth: gone after about two radii. wide: fades slowly across the whole sheet."),
+]
+
 
 def leaf_paths(obj: Any = None, prefix: str = "") -> list[str]:
     """Every dotted parameter path in Params, for checking the schema is complete."""
@@ -278,6 +297,8 @@ def leaf_paths(obj: Any = None, prefix: str = "") -> list[str]:
     for f in fields(obj):
         v = getattr(obj, f.name)
         p = f"{prefix}{f.name}"
+        if "item" in f.metadata:  # lists (field.features) have their own panel
+            continue
         out += leaf_paths(v, p + ".") if is_dataclass(v) else [p]
     return out
 

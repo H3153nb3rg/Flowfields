@@ -8,7 +8,10 @@ import numpy as np
 from numba import njit
 
 from . import noise
-from .params import Canvas, Field
+from .params import Canvas, Feature, Field
+
+FEATURE_KINDS = ("vortex", "attractor", "repeller")
+FALLOFFS = ("smooth", "wide")
 
 
 @dataclass
@@ -61,7 +64,58 @@ def build_field(canvas: Canvas, p: Field) -> VectorField:
         theta = n * np.pi * p.angle_range * 2.0 + rot
         vx, vy = np.cos(theta), np.sin(theta)
 
+    if p.features or p.noise_weight != 1.0:
+        vx, vy = compose(vx, vy, xs_mm, ys_mm, canvas, p)
+
     return VectorField(vx.astype(np.float64), vy.astype(np.float64), res, canvas.width_mm, canvas.height_mm)
+
+
+def turned(fld: VectorField, deg: float) -> VectorField:
+    """The field with every vector turned by deg (90: lines across the flow)."""
+    if deg == 0:
+        return fld
+    c, s = np.cos(np.deg2rad(deg)), np.sin(np.deg2rad(deg))
+    return VectorField(fld.vx * c - fld.vy * s, fld.vx * s + fld.vy * c, fld.res_mm, fld.width_mm, fld.height_mm)
+
+
+def feature_center(f: Feature, canvas: Canvas) -> tuple[float, float]:
+    return f.x * canvas.width_mm, f.y * canvas.height_mm
+
+
+def feature_vectors(f: Feature, gx: np.ndarray, gy: np.ndarray, canvas: Canvas) -> tuple[np.ndarray, np.ndarray]:
+    """The pull of one feature at grid points (gx, gy) mm: direction times weight."""
+    cx, cy = feature_center(f, canvas)
+    dx, dy = gx - cx, gy - cy
+    r = np.maximum(np.hypot(dx, dy), 1e-6)
+    ex, ey = dx / r, dy / r  # outwards
+    if f.kind == "attractor":
+        ux, uy = -ex, -ey
+    elif f.kind == "repeller":
+        ux, uy = ex, ey
+    else:
+        # On the sheet y points down, so (ey, -ex) turns anticlockwise as seen.
+        tx, ty = (-ey, ex) if f.clockwise else (ey, -ex)
+        a = np.deg2rad(f.spiral_deg)
+        ux, uy = np.cos(a) * tx - np.sin(a) * ex, np.cos(a) * ty - np.sin(a) * ey
+    q = r / max(f.radius_mm, 1e-6)
+    w = f.strength * (np.exp(-q * q) if f.falloff == "smooth" else 1.0 / (1.0 + q * q))
+    return ux * w, uy * w
+
+
+def compose(vx: np.ndarray, vy: np.ndarray, xs_mm: np.ndarray, ys_mm: np.ndarray, canvas: Canvas,
+            p: Field) -> tuple[np.ndarray, np.ndarray]:
+    """Composed field: noise flow x noise_weight plus every feature, then
+    normalised. Where nothing pulls (no noise, far from all features) the
+    vector is zero and lines end there."""
+    gx, gy = np.meshgrid(xs_mm, ys_mm)
+    ux, uy = vx * p.noise_weight, vy * p.noise_weight
+    for f in p.features:
+        fx, fy = feature_vectors(f, gx, gy, canvas)
+        ux, uy = ux + fx, uy + fy
+    m = np.hypot(ux, uy)
+    ok = m > 1e-4
+    m = np.where(ok, m, 1.0)
+    return np.where(ok, ux / m, 0.0), np.where(ok, uy / m, 0.0)
 
 
 @njit(cache=True, fastmath=True)

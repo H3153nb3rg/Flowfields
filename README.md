@@ -366,6 +366,66 @@ across the main lines. Turn it on with `crossings.enabled` (preset section
   of the `crossings` preset takes a few seconds per core, so a 30 s video
   renders in about 20 minutes on 4 cores.
 
+## Composed fields: vortices, attractors, repellers
+
+```bash
+flowfields ui presets/vortices.json
+flowfields render presets/vortices_dark.json -o out/vortices.png --dpi 100
+flowfields animate presets/vortices.json -o out/vortices.mp4
+```
+
+| `vortices` | `vortices_dark` |
+| --- | --- |
+| ![vortices](docs/samples/vortices.jpg) | ![vortices dark](docs/samples/vortices_dark.jpg) |
+
+Detail of `vortices_dark` at 360 dpi, 100%:
+
+![vortices detail](docs/samples/vortices_dark_crop_360dpi.jpg)
+
+The field can be composed: the noise flow plus features you place by hand.
+Every feature adds a pull to the flow, strongest at its centre and fading
+with distance, and the sum is the direction the lines follow.
+
+- `kind`: `vortex` (lines circle it), `attractor` (lines run into it) or
+  `repeller` (lines stream out of it).
+- `x`, `y`: position as a fraction of the sheet (0 to 1, from the top left),
+  so features stay put when the paper size changes.
+- `radius_mm`: reach. `strength`: the pull at the centre, against the noise
+  flow (1 = as strong as the noise). `falloff`: `smooth` (gone after about
+  two radii) or `wide` (fades slowly across the whole sheet).
+- Vortex only: `clockwise`, and `spiral_deg` to make it a spiral that leans
+  inwards (+) or outwards (-); 0 gives closed circles.
+- `field.noise_weight` ("noise share"): how much the noise counts. At 0 the
+  picture is made by the features alone; lines end where nothing pulls.
+
+In a preset they are a list under `field`:
+
+```json
+"features": [
+  {"kind": "vortex", "x": 0.35, "y": 0.3, "radius_mm": 70, "strength": 3,
+   "clockwise": false, "spiral_deg": 0, "falloff": "smooth"}
+]
+```
+
+In the editor, open "Composed field" and set "Clicks on the sheet" to
+"place and move features":
+
+![editor with vortices](docs/ui_vortices.jpg)
+
+- Click an empty spot to add a feature of the kind chosen next to "new". It
+  copies the settings of the selected feature, so a row of equal vortices is
+  quick to place.
+- Drag a feature's centre to move it; the lines follow as soon as the
+  redraw is done. Right-click it, or select it and press Delete, to remove it.
+- The ring shows the radius and the arrows show which way the lines are
+  pulled; the selected feature is blue. "show markers" hides them.
+- The panel edits the selected feature (pick it in the "feature" list or by
+  clicking it). Every change can be undone with Ctrl+Z.
+
+Features work with everything else: modifiers build on the bent lines,
+crossings turn the vortices with the noise, and in the MP4 the features stay
+where they are while the noise drifts around them.
+
 ## Pipeline
 
 `params → field → seeding → tracing → modifiers (cells, crossings, ribbons, shapes) → style → Scene → renderers`
@@ -374,7 +434,7 @@ across the main lines. Turn it on with `crossings.enabled` (preset section
 | --- | --- |
 | `params.py` | All parameters as dataclasses, JSON load and save |
 | `noise.py` | 3D simplex noise and fBm (numba); the 3rd axis is time |
-| `field.py` | Angle or curl field with domain warp, sampled on a mm grid |
+| `field.py` | Angle or curl field with domain warp, sampled on a mm grid, composed with placed vortices, attractors and repellers |
 | `tracing.py` | RK4 streamlines with even spacing (Jobard–Lefer), plus random, grid and Poisson-disk seeding |
 | `color.py` | OKLCH harmonic palettes and colour drivers (angle, position, length, random, index) |
 | `handdrawn.py` | Wobble, tremor, multiple passes, imperfect ends, pen lifts |
@@ -384,13 +444,14 @@ across the main lines. Turn it on with `crossings.enabled` (preset section
 | `water.py` | Water-surface drift: lines as coupled, damped elastic strings with even spacing, fuzz and gap filling |
 | `modifiers/` | Phase 2 stack. A modifier makes a layout once on the traced lines (in arc length along each line), then builds geometry on any version of those lines, so stills and the animation share it. `cells.py` (Voronoi cells or Delaunay triangles, drawn below the rest), `crossings.py` (a second field's lines, marks and hatching), `ribbons.py`, then `shapes.py`, which keeps clear of the ribbons |
 | `export.py` | Shared export for CLI and UI, writes the parameters next to the file |
-| `ui/` | Dear PyGui editor: `schema.py` maps controls to parameters, `worker.py` keeps only the newest redraw, `preview.py` fits the sheet and renders 100% details |
+| `ui/` | Dear PyGui editor: `schema.py` maps controls to parameters, `features.py` places and moves features by mouse, `worker.py` keeps only the newest redraw, `preview.py` fits the sheet and renders 100% details |
 
 ## Parameters
 
 See `presets/*.json`. The main knobs:
 
 - `field.noise_scale_mm`, `octaves`, `angle_range`, `warp_strength_mm`, `curl`, `seed`, `z`
+- `field.features`, `field.noise_weight`: see Composed fields above
 - `seeding.mode`: `streamline` (fills the sheet evenly), `poisson`, `random`, `grid`
 - `tracing.separation_mm`: line density; `step_mm`, `max_length_mm`, `min_length_mm`
 - `stroke.width_mm`, `opacity`, `opacity_jitter`

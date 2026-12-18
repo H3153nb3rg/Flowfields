@@ -84,7 +84,7 @@ def keep(lay: Layout, key: int) -> Intervals:
 
 def cross_lines(p, lines: list[np.ndarray] | None = None) -> list[np.ndarray]:
     """The lines of the second field, traced like the main ones."""
-    from ..field import build_field
+    from ..field import build_field, turned
     from ..tracing import trace_all
 
     cp = p.crossings
@@ -93,14 +93,14 @@ def cross_lines(p, lines: list[np.ndarray] | None = None) -> list[np.ndarray]:
         f.seed = int(cp.field_seed)
     if cp.noise_scale_mm > 0:
         f.noise_scale_mm = cp.noise_scale_mm
-    f.rotation_deg = p.field.rotation_deg + cp.turn_deg
     tr = copy.copy(p.tracing)
     tr.separation_mm = max(cp.separation_mm, 0.5)
     tr.min_length_mm = max(cp.min_length_mm, 1.0)
     sd = copy.copy(p.seeding)
     sd.mode = "streamline"
     sd.seed = p.seeding.seed + 7919 * (cp.seed + 1)
-    return trace_all(build_field(p.canvas, f), p.canvas, sd, tr)
+    # Turn the finished field, so vortices of a composed field turn with the noise.
+    return trace_all(turned(build_field(p.canvas, f), cp.turn_deg), p.canvas, sd, tr)
 
 
 # ---------- intersections ----------

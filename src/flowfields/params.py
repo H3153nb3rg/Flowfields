@@ -19,6 +19,22 @@ class Canvas:
 
 
 @dataclass
+class Feature:
+    """A hand-placed element of a composed field. The noise flow and every
+    feature add up as vectors, so a vortex bends the lines around it and its
+    pull fades out with distance."""
+
+    kind: str = "vortex"  # vortex: lines circle it | attractor: lines run into it | repeller: lines run away
+    x: float = 0.5  # position as a fraction of the sheet width (0 left, 1 right)
+    y: float = 0.5  # ... and of the height (0 top, 1 bottom)
+    radius_mm: float = 60.0  # reach: at this distance the pull is down to about a third (smooth) or half (wide)
+    strength: float = 2.0  # pull against the noise flow (unit length) at the centre
+    clockwise: bool = False  # vortex: turning direction as seen on the sheet
+    spiral_deg: float = 0.0  # vortex: lean inwards (+) or outwards (-); 90 = attractor, -90 = repeller
+    falloff: str = "smooth"  # smooth: gone after about 2 radii | wide: fades slowly over the whole sheet
+
+
+@dataclass
 class Field:
     seed: int = 1
     noise_scale_mm: float = 180.0  # size of one noise "feature"
@@ -32,6 +48,8 @@ class Field:
     curl: bool = False  # divergence-free flow from the noise potential
     z: float = 0.0  # third noise dimension = time
     resolution_mm: float = 1.0  # sampling grid of the field
+    noise_weight: float = 1.0  # composed field: share of the noise flow (0 = features only)
+    features: list[Feature] = dc_field(default_factory=list, metadata={"item": Feature})
 
 
 @dataclass
@@ -270,6 +288,8 @@ def _build(cls, data: dict[str, Any]):
         default = known[key].default_factory() if callable(known[key].default_factory) else known[key].default
         if is_dataclass(default):
             kwargs[key] = _build(type(default), value)
+        elif "item" in known[key].metadata:
+            kwargs[key] = [_build(known[key].metadata["item"], v) for v in value]
         elif isinstance(default, tuple):
             kwargs[key] = tuple(value)
         else:
