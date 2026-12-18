@@ -11,8 +11,15 @@ from .params import HandDrawn
 
 
 def is_clean(h: HandDrawn) -> bool:
+    if not h.enabled:
+        return True
     return (h.wobble_mm == 0 and h.tremor_mm == 0 and h.passes <= 1 and h.pass_spread_mm == 0
             and h.end_jitter_mm == 0 and h.gap_rate_per_m == 0)
+
+
+def end_jitter(h: HandDrawn) -> float:
+    """How far a line end may overshoot, in mm (0 while switched off)."""
+    return max(h.end_jitter_mm, 0.0) if h.enabled else 0.0
 
 
 def apply(lines: list[np.ndarray], h: HandDrawn, with_arc: bool = False,

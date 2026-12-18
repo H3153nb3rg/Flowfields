@@ -13,7 +13,12 @@ grow in with their line and then ride the drift.
 
 Styles: ``solid`` (filled), ``outline``, ``concentric`` (nested outlines),
 ``hatch`` (outline with parallel lines inside), or ``mix``, a random style per
-shape. Kinds: one of KINDS or ``mix``, a random kind per shape."""
+shape. Kinds: one of KINDS or ``mix``, a random kind per shape.
+
+``outline`` draws a contour of its own around every shape, ``outline_mm``
+wide, in a darker shade of the shape's colour, the next palette colour, a
+fixed ink or the background colour. Solid shapes get it on top of the fill;
+for the other styles it replaces the outer contour."""
 
 from __future__ import annotations
 
@@ -31,6 +36,8 @@ ROTATE = ("line", "fixed", "random")
 COLORS = ("line", "random", "cycle")
 LINES = ("around", "under", "none")
 ORDERS = ("longest", "random")
+OUTLINE_COLORS = ("darker", "next", "ink", "background")
+DARKER = 0.6  # outline_color "darker": the shape's colour times this
 KEY_BASE = 1 << 30  # shape keys: KEY_BASE + line * 4096 + n, apart from line and ribbon keys
 FINE_MM = 0.25  # outline point spacing, room for hand-drawn tremor
 
@@ -63,6 +70,13 @@ class Shape:
     s_dir: int = 1
     ends: int = 3
     batch: bool = False  # open stroke hand-drawn in one batch with others (much faster for many)
+    # Shape outline option: stroke width (0: the line width), a fixed colour,
+    # or a factor on the shape's colour. ``extra``: a contour added on top of
+    # a filled shape, which the plotter already draws with the fill.
+    edge_mm: float = 0.0
+    edge_rgb: tuple[float, float, float] | None = None
+    edge_dark: float = 1.0
+    extra: bool = False
 
 
 @dataclass
@@ -88,6 +102,9 @@ class Layout:
     hatch_deg: float
     pen_mm: float
     n_shapes: int = 0
+    outline: str = ""  # "" (off) or one of OUTLINE_COLORS
+    outline_mm: float = 0.0
+    outline_rgb: tuple[float, float, float] | None = None
 
 
 def keep(lay: Layout, key: int) -> Intervals:
@@ -231,7 +248,9 @@ def layout(p, lines: list[np.ndarray], prior: list | None = None) -> Layout:
     gap = max(sp.gap_mm, 0.0)
     d = float(np.clip(smin / 5, 0.25, 1.5))  # cover point spacing
     cap = max(1.5, 2 * d)
-    gap_eff = max(gap - d, -0.9 * d)  # the cover discs reach d/2 past each outline
+    # An outline reaches half its width past the shape, on both neighbours.
+    edge = max(sp.outline_mm, 0.0) if sp.outline else 0.0
+    gap_eff = max(gap + edge - d, -0.9 * d)  # the cover discs reach d/2 past each outline
     bounds = (c.margin_mm, c.margin_mm, c.width_mm - c.margin_mm, c.height_mm - c.margin_mm)
     arcs = [arc(l) for l in lines]
     lengths = np.array([a[-1] for a in arcs]) if n else np.zeros(0)
@@ -311,16 +330,23 @@ def layout(p, lines: list[np.ndarray], prior: list | None = None) -> Layout:
     if sp.lines == "none":
         default_keep = []
     elif sp.lines == "around":
-        clear = gap / 2 + p.stroke.width_mm / 2
+        clear = gap / 2 + p.stroke.width_mm / 2 + edge / 2
         for i, (line, s) in enumerate(zip(lines, arcs)):
             free = ~own.blocked(line, np.zeros(len(line)), clear)
             keep_by[i] = [(float(s[a]), float(s[b - 1])) for a, b in runs(free) if b - a >= 2]
+    rgb = None
+    if sp.outline and sp.outline_color in ("ink", "background"):
+        from ..color import hex_to_rgb
+
+        rgb = hex_to_rgb(sp.outline_ink if sp.outline_color == "ink" else c.background)
     return Layout(spots, keep_by, default_keep, stretch, sp.rotate != "line", max(sp.ring_mm, 0.1),
-                  max(sp.hatch_mm, 0.05), sp.hatch_deg, max(sp.plot_fill_mm, 0.05), count)
+                  max(sp.hatch_mm, 0.05), sp.hatch_deg, max(sp.plot_fill_mm, 0.05), count,
+                  sp.outline_color if sp.outline else "", max(edge, 0.05), rgb)
 
 
 def _check(sp) -> None:
     for name, val, ok in (("kind", sp.kind, KINDS + ("mix",)), ("style", sp.style, STYLES + ("mix",)),
+                          ("outline_color", sp.outline_color, OUTLINE_COLORS),
                           ("size_by", sp.size_by, SIZE_BY), ("rotate", sp.rotate, ROTATE),
                           ("colors", sp.colors, COLORS), ("lines", sp.lines, LINES), ("order", sp.order, ORDERS)):
         if val not in ok:
@@ -395,12 +421,30 @@ def realize(lay: Layout, lines: list[np.ndarray], arcs: list[np.ndarray], keys: 
             ang = spot.turn if lay.absolute else ang + spot.turn
             ring = outline(spot.kind, spot.size, lay.stretch, ang, ctr)
             r = float(np.linalg.norm(ring - ctr, axis=1).max())
-            for part in _parts(spot, ring, ctr, ang, lay):
+            for j, part in enumerate(_parts(spot, ring, ctr, ang, lay)):
                 fill, closed, pts = part
-                out.append(Shape(pts, ctr, r, spot.s, pos, base + n, spot.shift, fill, closed, ang, lay.pen_mm))
+                shape = Shape(pts, ctr, r, spot.s, pos, base + n, spot.shift, fill, closed, ang, lay.pen_mm)
                 n = min(n + 1, 4095)
+                out.append(shape)
+                if lay.outline and j == 0:
+                    if fill:  # the contour on top of the fill, with its own hand-drawn line
+                        shape = Shape(ring, ctr, r, spot.s, pos, base + n, spot.shift, False, True, ang,
+                                      lay.pen_mm, extra=True)
+                        n = min(n + 1, 4095)
+                        out.append(shape)
+                    _edge(shape, lay)
     empty = np.zeros(0, dtype=np.int64)
     return Geometry([], [], empty, empty, np.zeros(0), bands=out)
+
+
+def _edge(shape: Shape, lay: Layout) -> None:
+    shape.edge_mm = lay.outline_mm
+    if lay.outline == "next":
+        shape.shift += 1
+    elif lay.outline == "darker":
+        shape.edge_dark = DARKER
+    else:
+        shape.edge_rgb = lay.outline_rgb
 
 
 def _parts(spot: Spot, ring, ctr, ang, lay: Layout):
