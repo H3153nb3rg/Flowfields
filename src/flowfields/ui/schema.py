@@ -8,6 +8,7 @@ from dataclasses import dataclass, fields, is_dataclass
 from typing import Any
 
 from ..color import HARMONIES
+from ..modifiers import cells as ce
 from ..modifiers import ribbons as rb
 from ..modifiers import shapes as sh
 from ..params import Params
@@ -171,6 +172,33 @@ SECTIONS: list[tuple[str, list[Control]]] = [
         F("shapes.plot_fill_mm", "plotter fill mm", 0.1, 5, "%.2f",
           tip="Mono SVG: spacing of the pen lines that fill a solid shape."),
         Control("shapes.seed", "shape seed", "seed"),
+    ]),
+    ("Voronoi cells (phase 2)", [
+        Control("cells.enabled", "cells on", "bool",
+                tip="Split the sheet into Voronoi cells around seed points on the lines."),
+        Control("cells.style", "style", "choice", choices=ce.STYLES + ("mix",),
+                tip="solid, outline, concentric rings, hatched along the flow, or mix: a random style per cell."),
+        F("cells.size_min_mm", "size from mm", 1, 60, "%.1f", tip="Distance between neighbouring seeds."),
+        F("cells.size_max_mm", "size to mm", 1, 120, "%.1f"),
+        F("cells.size_bias", "size bias", 0.2, 6, "%.1f", tip="Above 1: more small cells than big ones."),
+        Control("cells.size_by", "size by", "choice", choices=ce.SIZE_BY,
+                tip="random; noise: regions of big and of small cells."),
+        F("cells.size_noise_mm", "size noise wavelength mm", 20, 800, "%.0f"),
+        F("cells.share", "share of lines", 0, 1, "%.2f", tip="Fraction of lines that may hold seeds."),
+        F("cells.gap_mm", "gap mm", 0, 20, "%.1f", tip="Free space between neighbouring cells."),
+        F("cells.round_mm", "corner radius mm", 0, 20, "%.1f"),
+        F("cells.fill_share", "share of cells drawn", 0, 1, "%.2f", tip="The other cells stay open."),
+        F("cells.max_cell_mm", "max cell mm", 0, 300, "%.0f", tip="Leave out cells wider than this. 0: keep all."),
+        Control("cells.colors", "colours", "choice", choices=ce.COLORS,
+                tip="line: the colour of the seed's line. random: any palette colour."),
+        F("cells.ring_mm", "ring spacing mm", 0.2, 10, "%.2f", tip="concentric: distance between rings."),
+        F("cells.hatch_mm", "hatch spacing mm", 0.2, 10, "%.2f"),
+        F("cells.hatch_deg", "hatch angle deg", -90, 90, "%.0f", tip="Angle to the flow at the seed."),
+        Control("cells.lines", "lines", "choice", choices=ce.LINES,
+                tip="over: lines on top of the cells. under: beneath. cut: lines break at the gaps. none: cells only."),
+        F("cells.plot_fill_mm", "plotter fill mm", 0.1, 5, "%.2f",
+          tip="Mono SVG: spacing of the pen lines that fill a solid cell."),
+        Control("cells.seed", "cell seed", "seed"),
     ]),
     ("Animation (MP4)", [
         I("animation.width_px", "width px", 320, 3840),
