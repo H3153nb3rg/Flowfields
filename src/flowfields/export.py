@@ -21,7 +21,7 @@ def export(scene: Scene, params: Params, out: str | Path, dpi: float = 360.0, bi
         save_tiff(scene, out, dpi, bits)
     elif suffix == ".svg":
         from .render.svg import save_svg
-        save_svg(scene, out)
+        save_svg(scene, out, params.plotter)
     elif suffix == ".mp4":
         raise ValueError("Use flowfields animate (or animate.save_mp4) for .mp4")
     else:

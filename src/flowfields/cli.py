@@ -3,6 +3,7 @@
     flowfields render presets/default.json -o out/default.png --dpi 120
     flowfields render presets/default.json -o out/print.tif --dpi 360 --bits 16
     flowfields render presets/default.json -o out/plot.svg
+    flowfields render presets/default.json -o out/plot.svg --pens
     flowfields animate presets/hand_drawn.json -o out/drift.mp4
     flowfields ui presets/hand_drawn.json
 """
@@ -27,6 +28,9 @@ def main(argv: list[str] | None = None) -> None:
     r.add_argument("--dpi", type=float, default=360.0)
     r.add_argument("--bits", type=int, choices=(8, 16), default=16, help="TIFF bit depth")
     r.add_argument("--seed", type=int, help="override the field seed")
+    r.add_argument("--pens", nargs="?", const="", metavar="COLOURS",
+                   help="SVG: one layer per pen. Optional list of your pens, e.g. \"#1b1b1b,#c0392b\"")
+    r.add_argument("--mono", action="store_true", help="SVG: one black layer (overrides the preset)")
     a = sub.add_parser("animate", help="render the MP4 animation (lines grow, then the field drifts)")
     a.add_argument("preset", type=Path)
     a.add_argument("-o", "--output", type=Path, required=True, help=".mp4, or .png for one frame (with --at)")
@@ -59,6 +63,11 @@ def main(argv: list[str] | None = None) -> None:
     if args.cmd == "animate":
         animate(params, args)
         return
+    if args.mono:
+        params.plotter.layers = "mono"
+    elif args.pens is not None:
+        params.plotter.layers = "pens"
+        params.plotter.pens = args.pens or params.plotter.pens
     t0 = time.perf_counter()
     scene = build_scene(params)
     n_shapes = sum(1 for b in scene.bands if not hasattr(b, "left"))
@@ -71,6 +80,9 @@ def main(argv: list[str] | None = None) -> None:
     except ValueError as e:
         raise SystemExit(str(e))
     print(f"wrote {args.output} in {time.perf_counter() - t0:.1f}s")
+    if args.output.suffix.lower() == ".svg":
+        from .render.svg import read_summary
+        print(read_summary(args.output))
 
 
 def animate(params: Params, args) -> None:

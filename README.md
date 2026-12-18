@@ -81,10 +81,41 @@ place to judge line width, tremor and pen lifts before printing.
 - Ctrl+click a slider to type an exact value. Seeds have a "new" button.
 - Paper sizes (A1 to A4, 50x70, 30x40) with a portrait or landscape switch.
 - Presets: pick from the folder, Open, Save, or go back to Defaults.
-- Export PNG, 8 or 16-bit TIFF, or mono SVG for the plotter, at any dpi.
+- Export PNG, 8 or 16-bit TIFF, or SVG for the plotter (mono, or one layer per pen), at any dpi.
   The file name gets a time stamp, and the parameters are saved next to it.
 - Ctrl+Z / Ctrl+Y undo and redo (one slider drag is one step),
   Ctrl+S save preset, Ctrl+E export.
+
+## Plotter layers
+
+The plotter SVG can hold one layer per pen, so a pen plotter draws the work in
+colour: plot layer 1, change the pen, plot layer 2, and so on.
+
+- `plotter.layers`: `mono` (one black layer, as before) or `pens`. In the
+  editor, pick "SVG pen layers (plotter)" under Export.
+- `plotter.pens`: the colours of the pens you own, e.g. `"#1b1b1b, #c0392b"`.
+  Each colour of the drawing goes to the nearest pen (OKLab); pens nothing
+  maps to get no layer. Empty: one pen per colour of the drawing, and with
+  more than `max_pens` colours (a photo) similar colours share a pen.
+- `plotter.order`: `auto` plots the colour closest to the paper first and
+  the strongest contrast last, so the boldest ink lies on top (light to dark
+  on white, dark to light on black); or `light_first`, `dark_first`, `as_found`.
+- Layers are Inkscape layers named `1 pen #rrggbb`, `!2 pen #rrggbb`, ...
+  AxiDraw reads the number (plot one layer at a time) and the `!` (pause
+  for the pen change before that layer); `pause: false` leaves the `!` out.
+- `plotter.optimize`: `2opt` (default) orders each pen's lines nearest-first
+  on a grid, then reverses runs of lines wherever that shortens the pen-up
+  travel (about 10 to 20% less than nearest-first alone, and the whole
+  ordering takes seconds even for 50,000 lines); `greedy`, or `none`.
+- `plotter.join_mm`: lines closer than this are drawn without lifting the pen.
+- `plotter.split_files`: also write `name_pen1_rrggbb.svg` and so on, for
+  plotter software without layers.
+- The command line prints strokes, drawing and travel length per pen; the
+  same summary is in the SVG's `<desc>`. Viewed in a browser, the SVG shows
+  the paper colour as page background; it is never a path.
+- Ink and paper texture stay raster only, as before.
+
+![Pen layers of shapes_sketch_dark: the whole sheet and each pen on its own](docs/samples/shapes_sketch_dark_pens.jpg)
 
 ## Command line
 
@@ -97,6 +128,11 @@ flowfields render presets/hand_drawn.json -o out/print.tif --dpi 360 --bits 16
 
 # Pen plotter: mono SVG in mm, simplified and travel-sorted
 flowfields render presets/hand_drawn.json -o out/plot.svg
+
+# Pen plotter in colour: one layer per colour of the drawing...
+flowfields render presets/crossings.json -o out/plot.svg --pens
+# ...or per pen you own (each colour goes to the nearest pen)
+flowfields render presets/crossings.json -o out/plot.svg --pens "#1b1b1b,#c0392b,#2e6db4"
 
 # Try another seed without editing the preset
 flowfields render presets/default.json -o out/s42.png --dpi 60 --seed 42
@@ -576,7 +612,8 @@ more architectural look. Turn it on with `quantise.enabled` (preset section
 | `handdrawn.py` | Wobble, tremor, multiple passes, imperfect ends, pen lifts |
 | `texture.py` | Paper and ink: stroke width from pen pressure, bleeding and granulating ink, paper grain, fibres and mottle |
 | `render/raster.py` | PNG and 8/16-bit TIFF with skia, rendered in strips to save memory |
-| `render/svg.py` | Mono SVG in mm, path simplification and plotter ordering |
+| `render/svg.py` | Plotter SVG in mm: one black layer or one Inkscape/AxiDraw layer per pen, path simplification |
+| `render/plotter.py` | Pens from colours (your pens or k-means), pen order, path order (greedy on a grid, then 2-opt, numba), joining tiny gaps |
 | `animate.py` | MP4: grow lines from their seeds, re-integrate them in a drifting field, render frames in parallel, encode with ffmpeg |
 | `water.py` | Water-surface drift: lines as coupled, damped elastic strings with even spacing, fuzz and gap filling |
 | `modifiers/` | Phase 2 stack. `quantise.py` first snaps the lines to set angles. A modifier makes a layout once on the traced lines (in arc length along each line), then builds geometry on any version of those lines, so stills and the animation share it. `cells.py` (Voronoi cells or Delaunay triangles, drawn below the rest), `crossings.py` (a second field's lines, marks and hatching), `ribbons.py`, then `shapes.py`, which keeps clear of the ribbons |
@@ -605,6 +642,7 @@ See `presets/*.json`. The main knobs:
 - `cells.*`: see Cells above
 - `crossings.*`: see Crossings above
 - `quantise.*`: see Quantise above
+- `plotter.*`: see Plotter layers above
 
 ## Tests
 
@@ -618,7 +656,7 @@ pytest
 2. Live UI with sliders and presets (Dear PyGui)
 3. Colour: palette import, ICC profile embedding for print
 4. Print extras: crop marks, soft proofing
-5. Plotter: per-colour layers
+5. Plotter: per-colour layers (this version)
 6. Animation: growing lines, then a drifting field, MP4 export
 7. Phase 2: geometric modifiers. Ribbons, shapes along lines with packing,
    Voronoi cells and Delaunay triangles (this version); next crossings and hatching, quantise
