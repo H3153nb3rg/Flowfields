@@ -44,7 +44,7 @@ def test_off_changes_nothing():
 def test_voronoi_matches_nearest_seed():
     rng = np.random.default_rng(1)
     px, py = rng.uniform(0, 100, 300), rng.uniform(0, 80, 300)
-    cx, cy, off = ce.voronoi(px, py, 0.0, 0.0, 0.0, 100.0, 80.0, 10.0)
+    cx, cy, _, off = ce.voronoi(px, py, 0.0, 0.0, 0.0, 100.0, 80.0, 10.0)
     # The cells tile the box.
     total = sum(area(np.column_stack([cx[a:b], cy[a:b]])) for a, b in zip(off[:-1], off[1:]) if b - a >= 3)
     assert total == pytest.approx(100 * 80, rel=1e-6)
@@ -58,7 +58,7 @@ def test_voronoi_matches_nearest_seed():
 def test_gap_shrinks_every_cell_and_rounding_keeps_it_inside():
     rng = np.random.default_rng(2)
     px, py = rng.uniform(0, 100, 120), rng.uniform(0, 100, 120)
-    cx, cy, off = ce.voronoi(px, py, 1.0, 0.0, 0.0, 100.0, 100.0, 12.0)
+    cx, cy, _, off = ce.voronoi(px, py, 1.0, 0.0, 0.0, 100.0, 100.0, 12.0)
     for i in range(120):
         ring = np.column_stack([cx[off[i]:off[i + 1]], cy[off[i]:off[i + 1]]])
         if len(ring) < 3:
@@ -199,3 +199,56 @@ def test_cells_grow_in_then_move_with_the_drift(mode):
     frames = [job for _, job in zip(range(pl.n_frames), anim.jobs(pl))]
     img = anim.draw_job(pl, frames[-1])
     assert img.shape == (90, 160, 3) and img.std() > 5
+
+
+def test_delaunay_triangles_tile_the_seeds_hull():
+    rng = np.random.default_rng(3)
+    px, py = rng.uniform(0, 100, 200), rng.uniform(0, 100, 200)
+    tris = ce.polygons(px, py, "delaunay", 0.0, (0.0, 0.0, 100.0, 100.0))
+    assert all(len(v) == 3 and len(o) == 3 for v, o in tris)
+    # Empty circumcircles: no seed lies inside any triangle's circumcircle.
+    for v, _ in tris[::5]:
+        (ax, ay), (bx, by), (cx, cy) = v
+        d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by))
+        ux = ((ax**2 + ay**2) * (by - cy) + (bx**2 + by**2) * (cy - ay) + (cx**2 + cy**2) * (ay - by)) / d
+        uy = ((ax**2 + ay**2) * (cx - bx) + (bx**2 + by**2) * (ax - cx) + (cx**2 + cy**2) * (bx - ax)) / d
+        r = np.hypot(ax - ux, ay - uy)
+        assert (np.hypot(px - ux, py - uy) >= r - 1e-6).all()
+    # Together they cover the convex hull of the seeds.
+    assert sum(area(v) for v, _ in tris) == pytest.approx(area(hull(np.column_stack([px, py]))), rel=1e-6)
+
+
+def hull(pts):
+    pts = pts[np.lexsort((pts[:, 1], pts[:, 0]))]
+    cross = lambda o, a, b: (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    lo, hi = [], []
+    for p in pts:
+        while len(lo) >= 2 and cross(lo[-2], lo[-1], p) <= 0:
+            lo.pop()
+        lo.append(p)
+    for p in pts[::-1]:
+        while len(hi) >= 2 and cross(hi[-2], hi[-1], p) <= 0:
+            hi.pop()
+        hi.append(p)
+    return np.array(lo[:-1] + hi[:-1])
+
+
+def test_delaunay_cells_draw_in_every_style():
+    for style in ce.STYLES + ("mix",):
+        scene = build_scene(small(kind="delaunay", style=style, round_mm=0.5))
+        assert outlines(scene)
+    cut = build_scene(small(kind="delaunay", lines="cut"))
+    assert cut.lines
+    # Seeds along the margins carry the triangles out to them.
+    rings = np.vstack([b.ring for b in outlines(build_scene(small(kind="delaunay", gap_mm=1.0)))])
+    assert rings[:, 0].min() < 11 and rings[:, 0].max() > 109
+    assert rings[:, 1].min() < 11 and rings[:, 1].max() > 149
+
+
+def test_delaunay_grows_and_drifts():
+    p = anim_params(kind="delaunay")
+    pl = anim.plan(p)
+    _, _, done = anim.frame_geometry(pl, pl.drift_from_s - 0.01)
+    assert done.bands
+    frames = [job for _, job in zip(range(pl.n_frames), anim.jobs(pl))]
+    assert anim.draw_job(pl, frames[-1]).std() > 5

@@ -27,6 +27,7 @@ from .. import noise
 from . import ALL, Geometry, Intervals, arc, runs
 from .shapes import FINE_MM, Shape, densify_path, densify_ring, frame, hatch_lines
 
+KINDS = ("voronoi", "delaunay")
 STYLES = ("solid", "outline", "concentric", "hatch")
 SIZE_BY = ("random", "noise")
 COLORS = ("line", "random")
@@ -44,9 +45,14 @@ def enabled(p) -> bool:
 class Layout:
     key: np.ndarray  # (M,) traced line of each seed
     s: np.ndarray  # (M,) arc position of each seed on its line
-    style: np.ndarray  # (M,) index into STYLES
+    u_style: np.ndarray  # (M,) uniform 0..1 per seed, picks a style from ``styles``
+    u_draw: np.ndarray  # (M,) uniform 0..1 per seed: drawn below fill_share, else left open
     shift: np.ndarray  # (M,) palette steps
-    draw: np.ndarray  # (M,) bool: drawn, or left open (still shapes its neighbours)
+    kind: str  # voronoi | delaunay
+    styles: tuple
+    fill_share: float
+    max_edge: float  # delaunay: longest triangle edge kept
+    frame: np.ndarray  # (F, 2) delaunay: fixed seeds along the margins, so triangles reach them
     keep: dict[int, Intervals]
     default_keep: Intervals
     bounds: tuple[float, float, float, float]
@@ -68,9 +74,11 @@ def keep(lay: Layout, key: int) -> Intervals:
 
 
 @njit(cache=True)
-def _clip(xs, ys, n, ax, ay, c, ox, oy):
+def _clip(xs, ys, ls, n, ax, ay, c, lab, ox, oy, ol):
     """Sutherland-Hodgman: the part of polygon (xs, ys)[:n] where
-    ax * x + ay * y <= c, written to (ox, oy). Returns its corner count."""
+    ax * x + ay * y <= c, written to (ox, oy). ``ls`` labels the edge that
+    starts at each corner; the new edge along the cut gets ``lab``.
+    Returns the corner count."""
     m = 0
     lim = len(ox) - 1
     for k in range(n):
@@ -82,11 +90,13 @@ def _clip(xs, ys, n, ax, ay, c, ox, oy):
         if d0 <= 0 and m < lim:
             ox[m] = x0
             oy[m] = y0
+            ol[m] = ls[k]
             m += 1
         if ((d0 < 0 and d1 > 0) or (d0 > 0 and d1 < 0)) and m < lim:
             t = d0 / (d0 - d1)
             ox[m] = x0 + t * (x1 - x0)
             oy[m] = y0 + t * (y1 - y0)
+            ol[m] = lab if d0 < 0 else ls[k]  # leaving: the cut; entering: the old edge
             m += 1
     return m
 
@@ -116,17 +126,19 @@ def _grid(px, py, x0, y0, h, gw, gh):
 @njit(cache=True)
 def voronoi(px, py, inset, bx0, by0, bx1, by1, h):
     """Voronoi cells of the points, clipped to the box and shrunk by
-    ``inset`` mm from every neighbour. Returns corner x, y and offsets
+    ``inset`` mm from every neighbour. Returns corner x, y, the neighbour
+    across the edge that starts at each corner (-1: the box) and offsets
     (cell i is [off[i], off[i + 1])); an empty cell has no corners.
 
     Each cell starts as the box and is cut by the bisector with every
     neighbour, ring by ring of grid squares around its seed, until the next
     ring is too far away to reach the cell."""
     n = len(px)
-    lo_x = min(bx0, px.min()) if n else bx0
-    lo_y = min(by0, py.min()) if n else by0
-    hi_x = max(bx1, px.max()) if n else bx1
-    hi_y = max(by1, py.max()) if n else by1
+    # The grid spans the seeds only (the box may reach far beyond them).
+    lo_x = px.min() if n else bx0
+    lo_y = py.min() if n else by0
+    hi_x = px.max() if n else bx1
+    hi_y = py.max() if n else by1
     gw = int((hi_x - lo_x) / h) + 1
     gh = int((hi_y - lo_y) / h) + 1
     start, order = _grid(px, py, lo_x, lo_y, h, gw, gh)
@@ -134,8 +146,11 @@ def voronoi(px, py, inset, bx0, by0, bx1, by1, h):
     ay = np.empty(MAXV)
     bx = np.empty(MAXV)
     by = np.empty(MAXV)
+    al = np.empty(MAXV, np.int64)
+    bl = np.empty(MAXV, np.int64)
     out_x = np.empty(n * 12 + 16)
     out_y = np.empty(n * 12 + 16)
+    out_l = np.empty(n * 12 + 16, np.int64)
     off = np.zeros(n + 1, np.int64)
     used = 0
     for i in range(n):
@@ -144,6 +159,7 @@ def voronoi(px, py, inset, bx0, by0, bx1, by1, h):
         ax[1], ay[1] = bx1, by0
         ax[2], ay[2] = bx1, by1
         ax[3], ay[3] = bx0, by1
+        al[:4] = -1
         nv = 4
         ci = min(max(int((x - lo_x) / h), 0), gw - 1)
         cj = min(max(int((y - lo_y) / h), 0), gh - 1)
@@ -172,9 +188,10 @@ def voronoi(px, py, inset, bx0, by0, bx1, by1, h):
                                 continue
                             ux, uy = dx / d, dy / d
                             c = ux * (x + dx / 2) + uy * (y + dy / 2) - inset
-                            nv = _clip(ax, ay, nv, ux, uy, c, bx, by)
+                            nv = _clip(ax, ay, al, nv, ux, uy, c, j, bx, by, bl)
                             ax, bx = bx, ax
                             ay, by = by, ay
+                            al, bl = bl, al
                     di += step if r > 0 else 1
             if nv == 0:
                 break
@@ -190,15 +207,18 @@ def voronoi(px, py, inset, bx0, by0, bx1, by1, h):
             grow = max(len(out_x), nv) * 2
             nx = np.empty(grow)
             ny = np.empty(grow)
+            nl = np.empty(grow, np.int64)
             nx[:used] = out_x[:used]
             ny[:used] = out_y[:used]
-            out_x, out_y = nx, ny
+            nl[:used] = out_l[:used]
+            out_x, out_y, out_l = nx, ny, nl
         for k in range(nv):
             out_x[used + k] = ax[k]
             out_y[used + k] = ay[k]
+            out_l[used + k] = al[k]
         used += nv
         off[i + 1] = used
-    return out_x[:used], out_y[:used], off
+    return out_x[:used], out_y[:used], out_l[:used], off
 
 
 @njit(cache=True)
@@ -214,6 +234,8 @@ def _inset(xs, ys, d):
     ay = np.empty(MAXV)
     bx = np.empty(MAXV)
     by = np.empty(MAXV)
+    al = np.zeros(MAXV, np.int64)
+    bl = np.zeros(MAXV, np.int64)
     ax[:n] = xs
     ay[:n] = ys
     nv = n
@@ -225,9 +247,10 @@ def _inset(xs, ys, d):
             continue
         # Outward normal of edge k.
         nx, ny = sgn * ey / le, -sgn * ex / le
-        nv = _clip(ax, ay, nv, nx, ny, nx * xs[k] + ny * ys[k] - d, bx, by)
+        nv = _clip(ax, ay, al, nv, nx, ny, nx * xs[k] + ny * ys[k] - d, 0, bx, by, bl)
         ax, bx = bx, ax
         ay, by = by, ay
+        al, bl = bl, al
         if nv == 0:
             break
     return ax[:nv].copy(), ay[:nv].copy()
@@ -276,55 +299,98 @@ def _sample(cx, cy, size, grid_mm):
 
 
 @njit(cache=True)
-def _inside_owner(qx, qy, px, py, cx, cy, off, h, x0, y0, gw, gh, start, order):
-    """For each query point: whether it lies inside the (shrunk) cell of its
-    nearest seed, that is inside any shrunk cell."""
-    nq = len(qx)
-    out = np.zeros(nq, np.bool_)
-    for q in range(nq):
+def _inside_polys(qx, qy, cx, cy, off, x0, y0, h, gw, gh):
+    """For each query point: whether it lies inside any of the convex
+    polygons (cx, cy)[off[i]:off[i + 1]]. Polygons are binned by their
+    bounding boxes into a grid of h mm squares."""
+    npoly = len(off) - 1
+    cnt = np.zeros(gw * gh + 1, np.int64)
+    box = np.zeros((npoly, 4), np.int64)
+    for i in range(npoly):
+        a, b = off[i], off[i + 1]
+        if b - a < 3:
+            box[i, 0], box[i, 2] = 1, 0
+            continue
+        box[i, 0] = min(max(int((cx[a:b].min() - x0) / h), 0), gw - 1)
+        box[i, 1] = min(max(int((cy[a:b].min() - y0) / h), 0), gh - 1)
+        box[i, 2] = min(max(int((cx[a:b].max() - x0) / h), 0), gw - 1)
+        box[i, 3] = min(max(int((cy[a:b].max() - y0) / h), 0), gh - 1)
+        for gj in range(box[i, 1], box[i, 3] + 1):
+            for gi in range(box[i, 0], box[i, 2] + 1):
+                cnt[gj * gw + gi + 1] += 1
+    for k in range(gw * gh):
+        cnt[k + 1] += cnt[k]
+    fill = cnt[:-1].copy()
+    ids = np.empty(cnt[-1], np.int64)
+    for i in range(npoly):
+        for gj in range(box[i, 1], box[i, 3] + 1):
+            for gi in range(box[i, 0], box[i, 2] + 1):
+                g = gj * gw + gi
+                ids[fill[g]] = i
+                fill[g] += 1
+    out = np.zeros(len(qx), np.bool_)
+    for q in range(len(qx)):
         x, y = qx[q], qy[q]
-        ci = min(max(int((x - x0) / h), 0), gw - 1)
-        cj = min(max(int((y - y0) / h), 0), gh - 1)
-        best, bd = -1, 1e300
-        r = 0
-        while True:
-            for dj in range(-r, r + 1):
-                gj = cj + dj
-                if gj < 0 or gj >= gh:
-                    continue
-                for di in range(-r, r + 1):
-                    if max(abs(di), abs(dj)) != r:
-                        continue
-                    gi = ci + di
-                    if gi < 0 or gi >= gw:
-                        continue
-                    g = gj * gw + gi
-                    for t in range(start[g], start[g + 1]):
-                        j = order[t]
-                        d = (px[j] - x) ** 2 + (py[j] - y) ** 2
-                        if d < bd:
-                            bd, best = d, j
-            if (best >= 0 and r * h >= np.sqrt(bd)) or r > gw + gh:
-                break
-            r += 1
-        if best < 0:
+        gi = int((x - x0) / h)
+        gj = int((y - y0) / h)
+        if gi < 0 or gj < 0 or gi >= gw or gj >= gh:
             continue
-        a, b = off[best], off[best + 1]
-        n = b - a
-        if n < 3:
-            continue
-        area = 0.0
-        for k in range(n):
-            k1 = (k + 1) % n
-            area += cx[a + k] * cy[a + k1] - cx[a + k1] * cy[a + k]
-        inside = True
-        for k in range(n):
-            k1 = (k + 1) % n
-            cr = (cx[a + k1] - cx[a + k]) * (y - cy[a + k]) - (cy[a + k1] - cy[a + k]) * (x - cx[a + k])
-            if cr * area < 0:
-                inside = False
+        g = gj * gw + gi
+        for t in range(cnt[g], cnt[g + 1]):
+            i = ids[t]
+            a, b = off[i], off[i + 1]
+            n = b - a
+            area = 0.0
+            for k in range(n):
+                k1 = (k + 1) % n
+                area += cx[a + k] * cy[a + k1] - cx[a + k1] * cy[a + k]
+            inside = True
+            for k in range(n):
+                k1 = (k + 1) % n
+                cr = (cx[a + k1] - cx[a + k]) * (y - cy[a + k]) - (cy[a + k1] - cy[a + k]) * (x - cx[a + k])
+                if cr * area < 0:
+                    inside = False
+                    break
+            if inside:
+                out[q] = True
                 break
-        out[q] = inside
+    return out
+
+
+def polygons(px: np.ndarray, py: np.ndarray, kind: str, inset: float, bounds, max_edge: float = np.inf):
+    """The cells around the seeds, each a convex polygon shrunk by ``inset``
+    mm, with the seeds it belongs to: ``voronoi``, one cell per seed;
+    ``delaunay``, a triangle per three seeds whose Voronoi cells meet
+    (triangles with an edge longer than ``max_edge`` are left out)."""
+    h = _spacing(px, py, bounds)
+    if kind == "voronoi":
+        cx, cy, _, off = voronoi(px, py, inset, *bounds, h)
+        return [(np.column_stack([cx[a:b], cy[a:b]]), (i,)) for i, (a, b) in enumerate(zip(off[:-1], off[1:]))
+                if b - a >= 3]
+    # A box far beyond the seeds, so every Voronoi corner (and with it every
+    # triangle, up to the convex hull of the seeds) is found.
+    w = max(bounds[2] - bounds[0], bounds[3] - bounds[1])
+    far = (bounds[0] - 100 * w, bounds[1] - 100 * w, bounds[2] + 100 * w, bounds[3] + 100 * w)
+    _, _, lab, off = voronoi(px, py, 0.0, *far, h)
+    tris = set()
+    for i in range(len(px)):
+        nb = lab[off[i]:off[i + 1]]
+        for a, b in zip(nb, np.roll(nb, -1)):
+            # Neighbours across consecutive edges share a Voronoi corner with i.
+            if a >= 0 and b >= 0 and a != b:
+                tris.add(tuple(sorted((i, int(a), int(b)))))
+    out = []
+    for tri in sorted(tris):
+        v = np.column_stack([px[list(tri)], py[list(tri)]])
+        e = np.linalg.norm(v - np.roll(v, 1, axis=0), axis=1)
+        if e.max() > max_edge:
+            continue
+        if inset > 0:
+            x, y = _inset(v[:, 0].copy(), v[:, 1].copy(), inset)
+            if len(x) < 3:
+                continue
+            v = np.column_stack([x, y])
+        out.append((v, tri))
     return out
 
 
@@ -394,12 +460,12 @@ def layout(p, lines: list[np.ndarray], prior: list | None = None) -> Layout:
     key, s_at, xs, ys = key[ok], s_at[ok], xs[ok], ys[ok]
     m = len(key)
 
-    styles = STYLES if cp.style == "mix" else (cp.style,)
-    style = np.array([STYLES.index(styles[int(k)]) for k in rng.integers(0, len(styles), m)], dtype=np.int64)
-    shift = rng.integers(0, 1000, m) if cp.colors == "random" else np.zeros(m, np.int64)
-    draw = rng.random(m) < cp.fill_share
-
-    lay = Layout(key, s_at, style, shift, draw, {}, ALL, bounds, max(cp.gap_mm, 0.0) / 2,
+    frame = _frame(bounds, 0.75 * smax) if cp.kind == "delaunay" else np.zeros((0, 2))
+    mf = m + len(frame)  # the per-seed draws below also cover the frame seeds, after the line seeds
+    lay = Layout(key, s_at, rng.random(mf), rng.random(mf),
+                 rng.integers(0, 1000, mf) if cp.colors == "random" else np.zeros(mf, np.int64),
+                 cp.kind, STYLES if cp.style == "mix" else (cp.style,), float(cp.fill_share), 2.5 * smax, frame,
+                 {}, ALL, bounds, max(cp.gap_mm, 0.0) / 2,
                  max(cp.round_mm, 0.0), max(cp.max_cell_mm, 0.0), max(cp.ring_mm, 0.1),
                  max(cp.hatch_mm, 0.05), cp.hatch_deg, max(cp.plot_fill_mm, 0.05), cp.lines != "under")
     if cp.lines == "none":
@@ -411,8 +477,30 @@ def layout(p, lines: list[np.ndarray], prior: list | None = None) -> Layout:
     return lay
 
 
+def _frame(b, step: float) -> np.ndarray:
+    """Points about ``step`` mm apart around the box, corners included."""
+    out = []
+    for (x0, y0), (x1, y1) in (((b[0], b[1]), (b[2], b[1])), ((b[2], b[1]), (b[2], b[3])),
+                               ((b[2], b[3]), (b[0], b[3])), ((b[0], b[3]), (b[0], b[1]))):
+        k = max(1, int(round(np.hypot(x1 - x0, y1 - y0) / step)))
+        t = np.arange(k) / k
+        out.append(np.column_stack([x0 + (x1 - x0) * t, y0 + (y1 - y0) * t]))
+    return np.vstack(out)
+
+
+def _pick(lay: Layout, owners: tuple) -> tuple[str, int, bool]:
+    """Style, palette shift and whether it is drawn, for the cell of these
+    seeds. A triangle mixes its three seeds' draws (a sum of uniforms
+    modulo 1 is uniform again), so it keeps them while the seeds move."""
+    u_s = float(lay.u_style[list(owners)].sum()) % 1.0
+    u_d = float(lay.u_draw[list(owners)].sum()) % 1.0
+    shift = int(sum(int(lay.shift[j]) * (k + 1) for k, j in enumerate(owners)))
+    return lay.styles[min(int(u_s * len(lay.styles)), len(lay.styles) - 1)], shift, u_d < lay.fill_share
+
+
 def _check(cp) -> None:
-    for name, val, ok in (("style", cp.style, STYLES + ("mix",)), ("size_by", cp.size_by, SIZE_BY),
+    for name, val, ok in (("kind", cp.kind, KINDS), ("style", cp.style, STYLES + ("mix",)),
+                          ("size_by", cp.size_by, SIZE_BY),
                           ("colors", cp.colors, COLORS), ("lines", cp.lines, LINES)):
         if val not in ok:
             raise ValueError(f"Unknown cells.{name} '{val}', choose from {list(ok)}")
@@ -427,14 +515,18 @@ def _spacing(px: np.ndarray, py: np.ndarray, b) -> float:
 def _cut(lay: Layout, lines, arcs, px, py, clear: float) -> dict[int, Intervals]:
     """Plain lines keep only the stretches inside cells, so they break at the
     gaps between cells."""
+    fx, fy = np.concatenate([px, lay.frame[:, 0]]), np.concatenate([py, lay.frame[:, 1]])
+    polys = polygons(fx, fy, lay.kind, lay.inset + clear, lay.bounds, lay.max_edge)
+    rings = [v for v, _ in polys]
+    off = np.concatenate([[0], np.cumsum([len(v) for v in rings])]).astype(np.int64)
+    cv = np.vstack(rings) if rings else np.zeros((0, 2))
     h = _spacing(px, py, lay.bounds)
-    cx, cy, off = voronoi(px, py, lay.inset + clear, *lay.bounds, h)
-    x0, y0 = min(lay.bounds[0], px.min()), min(lay.bounds[1], py.min())
-    gw = int((max(lay.bounds[2], px.max()) - x0) / h) + 1
-    gh = int((max(lay.bounds[3], py.max()) - y0) / h) + 1
-    start, order = _grid(px, py, x0, y0, h, gw, gh)
+    x0, y0 = lay.bounds[0], lay.bounds[1]
+    gw = int((lay.bounds[2] - x0) / h) + 1
+    gh = int((lay.bounds[3] - y0) / h) + 1
     allp = np.vstack(lines) if lines else np.zeros((0, 2))
-    ins = _inside_owner(allp[:, 0].copy(), allp[:, 1].copy(), px, py, cx, cy, off, h, x0, y0, gw, gh, start, order)
+    ins = _inside_polys(allp[:, 0].copy(), allp[:, 1].copy(), cv[:, 0].copy(), cv[:, 1].copy(), off,
+                        x0, y0, h, gw, gh)
     out: dict[int, Intervals] = {}
     o = 0
     for i, (line, s) in enumerate(zip(lines, arcs)):
@@ -464,25 +556,31 @@ def realize(lay: Layout, lines: list[np.ndarray], arcs: list[np.ndarray], keys: 
         return Geometry([], [], empty, empty, np.zeros(0))
     ctr = np.array(ctr)
     px, py = ctr[:, 0].copy(), ctr[:, 1].copy()
-    cx, cy, off = voronoi(px, py, lay.inset + lay.round_mm, *lay.bounds, _spacing(px, py, lay.bounds))
+    m, nl = len(lay.u_style), len(idx)
+    fx, fy = np.concatenate([px, lay.frame[:, 0]]), np.concatenate([py, lay.frame[:, 1]])
 
     out: list[Shape] = []
-    for n, j in enumerate(idx):
-        a, b = off[n], off[n + 1]
-        if b - a < 3 or not lay.draw[j]:
+    for core, own in polygons(fx, fy, lay.kind, lay.inset + lay.round_mm, lay.bounds, lay.max_edge):
+        if own[0] >= nl:  # frame seeds only: no line to take colour and growth from
             continue
-        core = np.column_stack([cx[a:b], cy[a:b]])
+        # Seeds in the layout; frame seeds come after the line seeds.
+        js = tuple(idx[o] if o < nl else len(lay.key) + o - nl for o in own)
+        style, shift, drawn = _pick(lay, js)
+        if not drawn:
+            continue
+        n0 = own[0]  # the first seed lends its line: colour, growth, direction
+        centre = ctr[n0] if len(own) == 1 else core.mean(axis=0)
         ring = round_ring(core, lay.round_mm)
-        rad = float(np.linalg.norm(ring - ctr[n], axis=1).max())
+        rad = float(np.linalg.norm(ring - centre, axis=1).max())
         if lay.max_cell_mm > 0 and 2 * rad > lay.max_cell_mm:
             continue
-        style = STYLES[int(lay.style[j])]
-        base = KEY_BASE + int(j) * 1024
+        cid = js[0] if len(js) == 1 else (js[0] * m + js[1]) * m + js[2] + m
+        base = KEY_BASE + int(cid) * 1024
         # Pen fill (mono SVG) runs along the flow: Shape fills across its angle.
-        pen_angle = ang[n] - np.pi / 2
+        pen_angle = ang[n0] - np.pi / 2
 
         def add(pts, fill, closed, part):
-            out.append(Shape(pts, ctr[n], rad, float(lay.s[j]), pos[n], base + part, int(lay.shift[j]),
+            out.append(Shape(pts, centre, rad, float(lay.s[js[0]]), pos[n0], base + part, shift,
                              fill, closed, pen_angle, lay.pen_mm))
 
         if style == "solid":
@@ -503,7 +601,7 @@ def realize(lay: Layout, lines: list[np.ndarray], arcs: list[np.ndarray], keys: 
                 part += 1
                 k += 1
         elif style == "hatch":
-            for seg in hatch_lines(ring, lay.hatch_mm, ang[n] + np.radians(lay.hatch_deg)):
+            for seg in hatch_lines(ring, lay.hatch_mm, ang[n0] + np.radians(lay.hatch_deg)):
                 if part >= 1023:
                     break
                 add(densify_path(seg, FINE_MM), False, False, part)

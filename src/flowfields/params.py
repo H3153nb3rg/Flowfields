@@ -151,6 +151,7 @@ class Cells:
     below ribbons and shapes."""
 
     enabled: bool = False
+    kind: str = "voronoi"  # voronoi: a cell around each seed | delaunay: triangles between neighbouring seeds
     style: str = "solid"  # solid | outline | concentric | hatch | mix
     size_min_mm: float = 6.0  # distance between neighbouring seeds, about a cell's width
     size_max_mm: float = 24.0
